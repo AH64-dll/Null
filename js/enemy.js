@@ -40,9 +40,12 @@ function pickEnemyType() {
   const wave = state ? state.wave : 0;
   const pool = ['normal', 'fast', 'tank', 'shooter', 'splitter'];
   if (wave >= 5) pool.push('fraction');
+  if (wave >= 6) pool.push('dasher');
   if (wave >= 8) pool.push('negative');
+  if (wave >= 9) pool.push('bomber');
   if (wave >= 10) pool.push('imaginary');
   if (wave >= 12) pool.push('prime');
+  if (wave >= 14) pool.push('voidcaller');
   if (wave >= 15) pool.push('exponent');
   if (wave >= 20) pool.push('infinity');
   const kills = state ? state.kills : 0;

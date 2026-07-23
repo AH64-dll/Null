@@ -25,5 +25,6 @@ export const ENEMY_TYPES = [
 export const ANOMALY_MODIFIERS = ['recursive', 'irrational', 'complex', 'primeTouched'];
 
 export const ENEMY_UNLOCK_WAVE = {
-  fraction: 5, negative: 8, imaginary: 10, prime: 12, exponent: 15, infinity: 20
+  fraction: 5, negative: 8, imaginary: 10, prime: 12, exponent: 15, infinity: 20,
+  dasher: 6, bomber: 9, voidcaller: 14
 };

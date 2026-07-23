@@ -84,12 +84,15 @@ describe('data/enemies.js', () => {
     expect(ANOMALY_MODIFIERS).toContain('primeTouched');
   });
 
-  it('exports unlock waves for 6 enemy types', () => {
-    expect(Object.keys(ENEMY_UNLOCK_WAVE)).toHaveLength(6);
+  it('exports unlock waves for 9 enemy types', () => {
+    expect(Object.keys(ENEMY_UNLOCK_WAVE)).toHaveLength(9);
     expect(ENEMY_UNLOCK_WAVE.fraction).toBe(5);
+    expect(ENEMY_UNLOCK_WAVE.dasher).toBe(6);
     expect(ENEMY_UNLOCK_WAVE.negative).toBe(8);
+    expect(ENEMY_UNLOCK_WAVE.bomber).toBe(9);
     expect(ENEMY_UNLOCK_WAVE.imaginary).toBe(10);
     expect(ENEMY_UNLOCK_WAVE.prime).toBe(12);
+    expect(ENEMY_UNLOCK_WAVE.voidcaller).toBe(14);
     expect(ENEMY_UNLOCK_WAVE.exponent).toBe(15);
     expect(ENEMY_UNLOCK_WAVE.infinity).toBe(20);
   });
