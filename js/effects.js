@@ -1,6 +1,7 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, randInt, clamp } from './utils.js';
 import { MATH_SYMBOLS } from '../data/enemies.js';
+import { state } from './state.js';
 
 export class Particle {
   constructor(x, y, vx, vy, size, color, life) {
@@ -240,5 +241,205 @@ export class ExpandingRing {
     ctx.stroke();
     ctx.restore();
     ctx.globalAlpha = 1;
+  }
+}
+
+export class OperatorMissile {
+  constructor(x, y, angle, damage) {
+    this.x = x; this.y = y;
+    this.vx = Math.cos(angle) * 5;
+    this.vy = Math.sin(angle) * 5;
+    this.damage = damage;
+    this.radius = 8;
+    this.alive = true;
+    this.life = 2.0;
+    this.exploded = false;
+  }
+  update(dt) {
+    this.x += this.vx; this.y += this.vy;
+    this.life -= dt;
+    if (this.life <= 0) this.alive = false;
+    if (this.x < -50 || this.x > W + 50 || this.y < -50 || this.y > H + 50) this.alive = false;
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - this.x, e.y - this.y) < this.radius + e.size * 0.5) {
+        this.explode(e);
+        break;
+      }
+    }
+  }
+  explode(target) {
+    if (this.exploded) return;
+    this.exploded = true;
+    this.alive = false;
+    const aoe = 70;
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - this.x, e.y - this.y);
+      if (d < aoe) {
+        e.takeDamage(this.damage, state.player);
+      }
+    }
+    for (let i = 0; i < 20; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(3, 8), Math.sin(a) * rand(3, 8), rand(4, 8), '#c44', rand(0.3, 0.6)));
+    }
+  }
+  draw() {
+    ctx.fillStyle = '#c44';
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#a22';
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export class OperatorMagicMissile {
+  constructor(x, y, angle, damage) {
+    this.x = x; this.y = y;
+    this.vx = Math.cos(angle) * 3.5;
+    this.vy = Math.sin(angle) * 3.5;
+    this.damage = damage;
+    this.radius = 6;
+    this.alive = true;
+    this.life = 3.0;
+    this.homingStrength = 2.5;
+  }
+  update(dt) {
+    const player = state.player;
+    if (player) {
+      let closest = null, closestD = Infinity;
+      for (const e of state.enemies) {
+        if (e.dead) continue;
+        const d = Math.hypot(e.x - this.x, e.y - this.y);
+        if (d < closestD) { closestD = d; closest = e; }
+      }
+      if (closest) {
+        const targetAngle = Math.atan2(closest.y - this.y, closest.x - this.x);
+        const currentAngle = Math.atan2(this.vy, this.vx);
+        const diff = targetAngle - currentAngle;
+        const speed = Math.hypot(this.vx, this.vy);
+        const newAngle = currentAngle + Math.sign(diff) * Math.min(Math.abs(diff), this.homingStrength * dt);
+        this.vx = Math.cos(newAngle) * speed;
+        this.vy = Math.sin(newAngle) * speed;
+      }
+    }
+    this.x += this.vx; this.y += this.vy;
+    this.life -= dt;
+    if (this.life <= 0) this.alive = false;
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - this.x, e.y - this.y) < this.radius + e.size * 0.5) {
+        e.takeDamage(this.damage, player);
+        for (let i = 0; i < 12; i++) {
+          const a = rand(0, Math.PI * 2);
+          state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(2, 6), Math.sin(a) * rand(2, 6), rand(3, 5), '#b388ff', rand(0.3, 0.6)));
+        }
+        this.alive = false;
+        break;
+      }
+    }
+  }
+  draw() {
+    const pulse = Math.sin(Date.now() * 0.01) * 0.3 + 0.7;
+    ctx.fillStyle = `rgba(179,136,255,${0.4 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius + 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#b388ff';
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export class OperatorShotgunPellet {
+  constructor(x, y, vx, vy, damage) {
+    this.x = x; this.y = y;
+    this.vx = vx; this.vy = vy;
+    this.damage = damage;
+    this.radius = 3;
+    this.alive = true;
+    this.life = 0.8;
+  }
+  update(dt) {
+    this.x += this.vx; this.y += this.vy;
+    this.life -= dt;
+    if (this.life <= 0 || this.x < -20 || this.x > W + 20 || this.y < -20 || this.y > H + 20) {
+      this.alive = false;
+      return;
+    }
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - this.x, e.y - this.y) < this.radius + e.size * 0.5) {
+        e.takeDamage(this.damage, state.player);
+        const angle = Math.atan2(state.player.y - e.y, state.player.x - e.x);
+        e.x += Math.cos(angle) * 15;
+        e.y += Math.sin(angle) * 15;
+        this.alive = false;
+        break;
+      }
+    }
+  }
+  draw() {
+    ctx.fillStyle = `rgba(180,180,180,${Math.min(1, this.life * 2)})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export class BombProjectile {
+  constructor(x, y, value) {
+    this.x = x; this.y = y;
+    this.radius = 6;
+    this.alive = true;
+    this.fuse = 2.0;
+    this.value = value;
+    this.damage = (3 + value * 1.2) * 5 * 2;
+  }
+  update(dt) {
+    this.fuse -= dt;
+    if (this.fuse <= 0) {
+      this.explode();
+      return;
+    }
+    const player = state.player;
+    if (player) {
+      const d = Math.hypot(player.x - this.x, player.y - this.y);
+      if (d < 60) {
+        player.takeDamage(this.damage);
+        this.explode();
+      }
+    }
+  }
+  explode() {
+    if (this.alive === false) return;
+    this.alive = false;
+    state.hitstop = 0.08;
+    state.screenShake = Math.min(state.screenShake + 2, 5);
+    for (let i = 0; i < 15; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(4, 10), Math.sin(a) * rand(4, 10), rand(3, 6), '#844', rand(0.3, 0.6)));
+    }
+  }
+  draw() {
+    const pulse = Math.sin(Date.now() * 0.015) * 0.5 + 0.5;
+    ctx.fillStyle = `rgba(136,68,68,${0.3 + pulse * 0.3})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius + 4 + pulse * 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#844';
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#622';
+    ctx.font = '8px "Times New Roman", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('💣', this.x, this.y);
   }
 }

@@ -27,6 +27,19 @@ describe('data/operators.js', () => {
   it('equals has parryWindowMs', () => {
     expect(OPERATORS.equals.parryWindowMs).toBeTypeOf('number');
   });
+
+  it.each(expected)('operator %s has gunType and weaponDesc', (key) => {
+    const op = OPERATORS[key];
+    expect(op.gunType).toBeTypeOf('string');
+    expect(op.weaponDesc).toBeTypeOf('string');
+  });
+
+  it('has valid gunType values', () => {
+    const valid = ['beam', 'shotgun', 'burst', 'missile', 'magic'];
+    Object.values(OPERATORS).forEach(op => {
+      expect(valid).toContain(op.gunType);
+    });
+  });
 });
 
 describe('data/enemies.js', () => {

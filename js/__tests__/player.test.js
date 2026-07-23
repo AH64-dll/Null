@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Player, CHARACTERS, isCharacterUnlocked } from '../player.js';
 import { state } from '../state.js';
+import { OperatorMissile, OperatorMagicMissile, OperatorShotgunPellet, BombProjectile } from '../effects.js';
 
 describe('CHARACTERS', () => {
   it('exports 5 characters', () => {
@@ -146,5 +147,113 @@ describe('Player Dual Weapons & Dodge Systems', () => {
     expect(enemy.takeDamage).toHaveBeenCalled();
     expect(state.perfectDodgeTimeDilation).toBe(0);
     expect(state.screenShake).toBeGreaterThan(5);
+  });
+});
+
+describe('OperatorMissile', () => {
+  it('creates a projectile at given position with angle', () => {
+    const m = new OperatorMissile(100, 200, 0, 5);
+    expect(m.x).toBe(100);
+    expect(m.y).toBe(200);
+    expect(m.vx).toBeGreaterThan(0);
+    expect(m.vy).toBe(0);
+    expect(m.damage).toBe(5);
+    expect(m.alive).toBe(true);
+  });
+
+  it('explodes and sets alive=false', () => {
+    const m = new OperatorMissile(100, 200, 0, 10);
+    m.explode();
+    expect(m.alive).toBe(false);
+  });
+
+  it('marks alive=false when life expires', () => {
+    const m = new OperatorMissile(100, 200, 0, 5);
+    m.update(4);
+    expect(m.alive).toBe(false);
+  });
+});
+
+describe('OperatorMagicMissile', () => {
+  it('creates a homing projectile at given position', () => {
+    const m = new OperatorMagicMissile(100, 200, 0, 5);
+    expect(m.x).toBe(100);
+    expect(m.y).toBe(200);
+    expect(m.vx).toBeGreaterThan(0);
+    expect(m.vy).toBe(0);
+    expect(m.damage).toBe(5);
+    expect(m.alive).toBe(true);
+    expect(m.homingStrength).toBe(2.5);
+  });
+
+  it('marks alive=false when life expires', () => {
+    const m = new OperatorMagicMissile(100, 200, 0, 5);
+    m.update(4);
+    expect(m.alive).toBe(false);
+  });
+
+  it('dies on enemy collision', () => {
+    const enemy = { x: 106, y: 200, size: 10, dead: false, takeDamage: vi.fn() };
+    state.enemies.push(enemy);
+    const m = new OperatorMagicMissile(100, 200, 0, 5);
+    m.update(0.1);
+    expect(m.alive).toBe(false);
+    expect(enemy.takeDamage).toHaveBeenCalled();
+    state.enemies = [];
+  });
+});
+
+describe('OperatorShotgunPellet', () => {
+  it('creates a pellet with velocity and damage', () => {
+    const p = new OperatorShotgunPellet(100, 200, 5, 0, 3);
+    expect(p.x).toBe(100);
+    expect(p.y).toBe(200);
+    expect(p.vx).toBe(5);
+    expect(p.vy).toBe(0);
+    expect(p.damage).toBe(3);
+    expect(p.alive).toBe(true);
+    expect(p.radius).toBe(3);
+  });
+
+  it('marks alive=false when life expires', () => {
+    const p = new OperatorShotgunPellet(100, 200, 5, 0, 3);
+    p.update(1);
+    expect(p.alive).toBe(false);
+  });
+
+  it('dies on enemy collision and pushes enemy', () => {
+    state.player = { x: 200, y: 200 };
+    const enemy = { x: 106, y: 200, size: 10, dead: false, takeDamage: vi.fn() };
+    state.enemies.push(enemy);
+    const p = new OperatorShotgunPellet(100, 200, 5, 0, 3);
+    p.update(0.1);
+    expect(p.alive).toBe(false);
+    expect(enemy.takeDamage).toHaveBeenCalled();
+    state.enemies = [];
+    state.player = null;
+  });
+});
+
+describe('BombProjectile', () => {
+  it('creates a bomb with fuse and damage', () => {
+    const b = new BombProjectile(100, 200, 5);
+    expect(b.x).toBe(100);
+    expect(b.y).toBe(200);
+    expect(b.fuse).toBe(2.0);
+    expect(b.alive).toBe(true);
+    expect(b.damage).toBeGreaterThan(0);
+  });
+
+  it('explodes when fuse expires', () => {
+    const b = new BombProjectile(100, 200, 5);
+    b.update(3);
+    expect(b.alive).toBe(false);
+  });
+
+  it('sets hitstop and screenShake on explode', () => {
+    const b = new BombProjectile(100, 200, 5);
+    b.explode();
+    expect(b.alive).toBe(false);
+    expect(state.hitstop).toBeGreaterThan(0);
   });
 });
