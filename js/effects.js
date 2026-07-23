@@ -443,3 +443,55 @@ export class BombProjectile {
     ctx.fillText('💣', this.x, this.y);
   }
 }
+
+export class BlackHoleZone {
+  constructor(x, y, value) {
+    this.x = x; this.y = y;
+    this.radius = 50;
+    this.alive = true;
+    this.life = 3.0;
+    this.pullStrength = 120;
+    this.damage = (3 + value * 1.2) * 2;
+  }
+  update(dt) {
+    this.life -= dt;
+    if (this.life <= 0) { this.alive = false; return; }
+    const player = state.player;
+    if (player) {
+      const dx = this.x - player.x;
+      const dy = this.y - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d < this.radius && d > 0) {
+        player.x += (dx / d) * this.pullStrength * dt;
+        player.y += (dy / d) * this.pullStrength * dt;
+      }
+      if (d < 15) {
+        player.takeDamage(this.damage * dt);
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(this.x + rand(-this.radius * 0.5, this.radius * 0.5), this.y + rand(-this.radius * 0.5, this.radius * 0.5), Math.cos(a) * rand(-1, 1), Math.sin(a) * rand(-1, 1), rand(2, 4), '#222', rand(0.3, 0.6)));
+    }
+  }
+  draw() {
+    const alpha = Math.min(1, this.life / 1.5);
+    const pulse = Math.sin(Date.now() * 0.01) * 0.3 + 0.7;
+    ctx.fillStyle = `rgba(10,10,10,${0.2 * alpha * pulse})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(40,40,40,${0.3 * alpha})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(40,40,40,${0.15 * alpha})`;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius * 0.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}

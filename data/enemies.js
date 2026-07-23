@@ -17,6 +17,7 @@ export const ENEMY_TYPES = [
   { id: 'shield',   class: 'standard', weight: 0.10, hpMult: 3,   hpFlat: 8,   speedMin: 0.4, speedScale: 0.015, speedCap: 1.0, sizeBase: 28, sizeScale: 0.5,  sizeCap: 32,  dmgMult: 0.3, shieldHp: 40 },
   { id: 'dasher',   class: 'standard', weight: 0.10, hpMult: 2,   hpFlat: 4,   speedMin: 0.8, speedScale: 0.025, speedCap: 1.4, sizeBase: 20, sizeScale: 0.4,  sizeCap: 24,  dmgMult: 0.35, dashCooldown: 3.5, dashRange: 120, dashWindup: 0.6 },
   { id: 'bomber',   class: 'standard', weight: 0.08, hpMult: 3,   hpFlat: 8,   speedMin: 0.3, speedScale: 0.01, speedCap: 0.6, sizeBase: 26, sizeScale: 0.5,  sizeCap: 30,  dmgMult: 0.35, bombInterval: 5.0, bombFuse: 2.0, bombRadius: 60 },
+  { id: 'voidcaller',class: 'elite',   weight: 0.05, hpMult: 4,   hpFlat: 12,  speedMin: 0.5, speedScale: 0.015, speedCap: 0.9, sizeBase: 28, sizeScale: 0.5,  sizeCap: 32,  dmgMult: 0.4, voidInterval: 7.0, voidRadius: 50, voidDuration: 3.0 },
   { id: 'explosive',class: 'standard', weight: 0.05, hpMult: 1.2, hpFlat: 3,   speedMin: 0.8, speedScale: 0.025, speedCap: 1.8, sizeBase: 24, sizeScale: 0.4,  sizeCap: 26,  dmgMult: 0.4, explodeTimer: 2.5 },
   { id: 'elite',    class: 'elite',    weight: 0.05, hpMult: 6,   hpFlat: 25,  speedMin: 0.7, speedScale: 0.02, speedCap: 1.2, sizeBase: 36, sizeScale: 0.7,  sizeCap: 45,  dmgMult: 0.5, isElite: true }
 ];

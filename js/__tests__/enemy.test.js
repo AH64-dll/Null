@@ -138,6 +138,24 @@ describe('Bomber enemy', () => {
   });
 });
 
+describe('Voidcaller enemy', () => {
+  beforeEach(() => {
+    state.kills = 0;
+    state.wave = 14;
+    state.player = { x: 300, y: 300, hp: 70, maxHp: 70, size: 40, takeDamage: () => {} };
+    state.enemies = [];
+    state.particles = [];
+    state.floatingTexts = [];
+    state.pickups = [];
+    state.powerups = [];
+  });
+
+  it('creates a voidcaller with void timer', () => {
+    const e = new Enemy(5, 100, 100, 'voidcaller');
+    expect(e.voidTimer).toBeDefined();
+  });
+});
+
 describe('Dasher enemy', () => {
   beforeEach(() => {
     state.kills = 0;

@@ -43,8 +43,8 @@ describe('data/operators.js', () => {
 });
 
 describe('data/enemies.js', () => {
-  it('exports 10 base enemy types', () => {
-    expect(ENEMY_TYPES).toHaveLength(10);
+  it('exports 11 base enemy types', () => {
+    expect(ENEMY_TYPES).toHaveLength(11);
     const ids = ENEMY_TYPES.map(e => e.id);
     expect(ids).toContain('normal');
     expect(ids).toContain('fast');
@@ -54,6 +54,7 @@ describe('data/enemies.js', () => {
     expect(ids).toContain('shield');
     expect(ids).toContain('dasher');
     expect(ids).toContain('bomber');
+    expect(ids).toContain('voidcaller');
     expect(ids).toContain('explosive');
     expect(ids).toContain('elite');
   });

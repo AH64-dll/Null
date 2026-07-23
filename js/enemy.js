@@ -1,6 +1,6 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, randInt, dist, clamp, rng } from './utils.js';
-import { Particle, DigitGlyph, FloatingText, AbsorbParticle, BombProjectile } from './effects.js';
+import { Particle, DigitGlyph, FloatingText, AbsorbParticle, BombProjectile, BlackHoleZone } from './effects.js';
 import { NUMBER_FONTS, ANOMALY_MODIFIERS, ENEMY_TYPES } from '../data/enemies.js';
 import { BARKS, SHAKE_MAP, LEDGER_FRAGMENTS } from '../data/lore.js';
 import { playHit, playKill } from './audio.js';
@@ -143,6 +143,12 @@ export class Enemy {
       this.speed = 0.3 + Math.min(value * 0.01, 0.6);
       this.size = 26 + Math.min(value * 0.5, 30);
       this.bombTimer = rand(4, 6);
+    } else if (this.type === 'voidcaller') {
+      this.hp = value * 4 + 12;
+      this.speed = 0.5 + Math.min(value * 0.015, 0.9);
+      this.size = 28 + Math.min(value * 0.5, 32);
+      this.voidTimer = rand(6, 8);
+      this.isElite = true;
     } else if (this.type === 'explosive') {
       this.hp = value * 1.2 + 3;
       this.speed = 1.04 + Math.min(value * 0.0325, 2.34);
@@ -635,6 +641,19 @@ export class Enemy {
         this.y += (dy / d) * this.speed;
       }
       this.angle += dt * 0.3;
+    } else if (this.type === 'voidcaller') {
+      this.voidTimer -= dt;
+      if (this.voidTimer <= 0) {
+        this.voidTimer = rand(6, 8);
+        const targetX = player.x + rand(-100, 100);
+        const targetY = player.y + rand(-100, 100);
+        state.projectiles.push(new BlackHoleZone(clamp(targetX, 30, W - 30), clamp(targetY, 30, H - 30), this.value));
+      }
+      if (d > 0) {
+        this.x += (dx / d) * this.speed;
+        this.y += (dy / d) * this.speed;
+      }
+      this.angle += dt * 0.5;
     } else if (this.type === 'elite') {
       if (this.surgeCharging) {
         this.surgeCharge -= dt;
@@ -867,6 +886,20 @@ export class Enemy {
         ctx.arc(0, 0, bgSize + 3 + wp * 5, 0, Math.PI * 2);
         ctx.stroke();
       }
+    } else if (this.type === 'voidcaller') {
+      const vp = Math.sin(Date.now() * 0.005) * 0.5 + 0.5;
+      ctx.strokeStyle = `rgba(20,20,20,${0.06 + vp * 0.1})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(20,20,20,${0.04 + vp * 0.06})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize * 0.7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     } else if (this.type === 'elite') {
       const ep = Math.sin(Date.now() * 0.006) * 0.5 + 0.5;
       ctx.strokeStyle = `rgba(150,40,40,${0.06 + ep * 0.1})`;
