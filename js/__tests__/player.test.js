@@ -234,6 +234,58 @@ describe('OperatorShotgunPellet', () => {
   });
 });
 
+describe('Player fireGun operator dispatch', () => {
+  beforeEach(() => {
+    state.enemies = [{ x: 300, y: 300, dead: false, hp: 50, maxHp: 50, size: 20 }];
+    state.particles = [];
+    state.projectiles = [];
+    state.floatingTexts = [];
+    state.player = new Player('0');
+    state.player.x = 200;
+    state.player.y = 200;
+    state.player.operators = ['add'];
+    state.player.activeOpIndex = 0;
+  });
+
+  it('fireGun with add operator fires a beam (puts LaserTracer in particles)', () => {
+    const before = state.particles.length;
+    state.player.fireGun(0);
+    expect(state.particles.length).toBeGreaterThan(before);
+    const hasTracer = state.particles.some(p => p.constructor.name === 'LaserTracer');
+    expect(hasTracer).toBe(true);
+  });
+
+  it('fireGun with multiply operator fires burst projectiles', () => {
+    state.player.operators = ['multiply'];
+    const before = state.particles.length;
+    state.player.fireGun(0);
+    expect(state.particles.length).toBeGreaterThan(before);
+  });
+
+  it('fireGun with divide operator creates a missile (OperatorMissile in projectiles)', () => {
+    state.player.operators = ['divide'];
+    state.player.fireGun(0);
+    const hasMissile = state.projectiles.some(p => p.constructor.name === 'OperatorMissile');
+    expect(hasMissile).toBe(true);
+  });
+
+  it('fireGun with subtract operator creates shotgun pellets', () => {
+    state.player.operators = ['subtract'];
+    state.projectiles = [];
+    state.player.fireGun(0);
+    const hasPellet = state.projectiles.some(p => p.constructor.name === 'OperatorShotgunPellet');
+    expect(hasPellet).toBe(true);
+  });
+
+  it('fireGun with equals operator creates a magic missile', () => {
+    state.player.operators = ['equals'];
+    state.projectiles = [];
+    state.player.fireGun(0);
+    const hasMissile = state.projectiles.some(p => p.constructor.name === 'OperatorMagicMissile');
+    expect(hasMissile).toBe(true);
+  });
+});
+
 describe('BombProjectile', () => {
   it('creates a bomb with fuse and damage', () => {
     const b = new BombProjectile(100, 200, 5);

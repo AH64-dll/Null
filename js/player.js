@@ -1,6 +1,6 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, randInt, dist, lerp, clamp, rng, effectiveValue } from './utils.js';
-import { Particle, DigitGlyph, FloatingText, AbsorbParticle, SlashTrail, LaserTracer, ExpandingRing } from './effects.js';
+import { Particle, DigitGlyph, FloatingText, AbsorbParticle, SlashTrail, LaserTracer, ExpandingRing, OperatorMissile, OperatorMagicMissile, OperatorShotgunPellet } from './effects.js';
 import { OPERATORS } from '../data/operators.js';
 import { NUMBER_FONTS } from '../data/enemies.js';
 import { Enemy } from './enemy.js';
@@ -480,6 +480,138 @@ export class Player {
     }
 
     return true;
+  }
+
+  fireGun(angle) {
+    if (this.attackCooldown > 0) return false;
+    const op = OPERATORS[this.operators[this.activeOpIndex]];
+    if (!op) return false;
+
+    const baseDmg = (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
+    const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
+    this.attackCooldown = Math.max(0.15, cd);
+
+    if (op.gunType === 'burst') {
+      const count = 3;
+      for (let i = 0; i < count; i++) {
+        const spreadAngle = angle + (i - 1) * 0.13;
+        const dmg = baseDmg * 0.6;
+        this.fireBeam(spreadAngle, dmg);
+      }
+      playGun();
+      return true;
+    }
+    if (op.gunType === 'missile') {
+      const dmg = baseDmg * 1.5;
+      state.projectiles.push(new OperatorMissile(this.x, this.y, angle, dmg));
+      playGun();
+      return true;
+    }
+    if (op.gunType === 'shotgun') {
+      const count = 5;
+      for (let i = 0; i < count; i++) {
+        const spreadAngle = angle + (i - (count - 1) / 2) * 0.1;
+        const vx = Math.cos(spreadAngle) * 8;
+        const vy = Math.sin(spreadAngle) * 8;
+        state.projectiles.push(new OperatorShotgunPellet(this.x, this.y, vx, vy, baseDmg * 0.5));
+      }
+      playGun();
+      return true;
+    }
+    if (op.gunType === 'magic') {
+      const dmg = baseDmg * 1.2;
+      state.projectiles.push(new OperatorMagicMissile(this.x, this.y, angle, dmg));
+      playGun();
+      return true;
+    }
+
+    this.fireBeam(angle, baseDmg);
+    playGun();
+    return true;
+  }
+
+  fireBeam(angle, dmg) {
+    const muzzleLen = this.size * 0.3;
+    const muzzleX = this.x + Math.cos(angle) * muzzleLen;
+    const muzzleY = this.y + Math.sin(angle) * muzzleLen;
+
+    for (let i = 0; i < 4; i++) {
+      const a = angle + rand(-0.3, 0.3);
+      state.particles.push(new Particle(muzzleX, muzzleY, Math.cos(a) * rand(4, 8), Math.sin(a) * rand(4, 8), rand(2, 5), '#00e5ff', rand(0.1, 0.3)));
+    }
+
+    const range = 500;
+    const hits = [];
+    for (const enemy of state.enemies) {
+      if (enemy.dead) continue;
+      const dx = enemy.x - muzzleX;
+      const dy = enemy.y - muzzleY;
+      const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
+      if (proj > 0 && proj < range) {
+        const perpDist = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
+        if (perpDist < enemy.size * 0.6) {
+          hits.push({ enemy, proj });
+        }
+      }
+    }
+    hits.sort((a, b) => a.proj - b.proj);
+    const ricochet = this.hasRelic && this.hasRelic('ricochet');
+    const targets = hits.slice(0, (ricochet ? 2 : 1) + (this.gunPierce || 0)).map(h => h.enemy);
+    let beamEndX = muzzleX + Math.cos(angle) * range;
+    let beamEndY = muzzleY + Math.sin(angle) * range;
+
+    if (targets.length > 0) {
+      beamEndX = targets[targets.length - 1].x;
+      beamEndY = targets[targets.length - 1].y;
+    }
+
+    state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', 3));
+
+    for (const target of targets) {
+      this.hitCounter++;
+      let finalDmg = dmg;
+      const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
+      const isCrit = carried || rng() < 0.15;
+      if (isCrit) finalDmg *= 2.0;
+
+      state.floatingTexts.push(new FloatingText(target.x, target.y - target.size - 10, Math.floor(finalDmg).toString(), isCrit ? (carried ? '#b14cff' : '#ffea00') : '#00e5ff', 0.5, null, isCrit ? 20 : 13, isCrit));
+      if (carried) {
+        state.floatingTexts.push(new FloatingText(target.x, target.y - target.size - 28, 'CARRIED!', '#b14cff', 0.7, null, 16));
+        this.relicVFX('#b14cff');
+        playMilestone();
+      }
+      target.takeDamage(finalDmg, this);
+      state.combo++;
+      state.comboTimer = 3.0;
+      if (isCrit && this.critExplode && target.hp <= 0) {
+        for (const e of state.enemies) {
+          if (e === target || e.dead) continue;
+          if (Math.hypot(e.x - target.x, e.y - target.y) < 90) e.takeDamage(finalDmg * 0.5, this);
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = angle + Math.PI + rand(-0.8, 0.8);
+        state.particles.push(new Particle(beamEndX, beamEndY, Math.cos(a) * rand(2, 6), Math.sin(a) * rand(2, 6), rand(2, 4), '#00e5ff', rand(0.15, 0.4)));
+      }
+    }
+
+    if (this.gunSplit && targets.length > 0) {
+      const extraHits = new Set();
+      for (const t of targets) {
+        let best = null, bestD = 75;
+        for (const e of state.enemies) {
+          if (e.dead || targets.includes(e) || extraHits.has(e)) continue;
+          const d = Math.hypot(e.x - t.x, e.y - t.y);
+          if (d < bestD) { bestD = d; best = e; }
+        }
+        if (best) {
+          extraHits.add(best);
+          const splitDmg = dmg * 0.6;
+          best.takeDamage(splitDmg, this);
+          state.particles.push(new LaserTracer(t.x, t.y, best.x, best.y, 'rgba(124,77,255,0.7)', 2));
+        }
+      }
+    }
   }
 
   attackSword(angle) {
