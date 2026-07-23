@@ -90,3 +90,41 @@ describe('Enemy', () => {
 });
 
 const ENEMY_ANOMALIES = ['recursive', 'irrational', 'complex', 'primeTouched'];
+
+describe('Enemy HP ×3', () => {
+  beforeEach(() => {
+    state.kills = 0;
+    state.wave = 1;
+    state.player = { x: 300, y: 300, hp: 70, maxHp: 70, size: 40, takeDamage: () => {} };
+  });
+
+  it('normal enemy has triple HP', () => {
+    const e = new Enemy(10, 100, 100, 'normal');
+    const expectedSingle = (10 * 2 + 5) * 1;
+    expect(e.hp).toBeGreaterThanOrEqual(expectedSingle * 3 - 1);
+    expect(e.hp).toBeLessThanOrEqual(expectedSingle * 3 + 1);
+  });
+
+  it('tank enemy has triple HP', () => {
+    const e = new Enemy(10, 100, 100, 'tank');
+    const expectedSingle = (10 * 4 + 10) * 1;
+    expect(e.hp).toBeGreaterThanOrEqual(expectedSingle * 3 - 1);
+    expect(e.hp).toBeLessThanOrEqual(expectedSingle * 3 + 1);
+  });
+});
+
+describe('Enemy edge-stuck fix', () => {
+  beforeEach(() => {
+    state.kills = 0;
+    state.wave = 1;
+    state.player = { x: 300, y: 300, hp: 70, maxHp: 70, size: 40, takeDamage: () => {} };
+    state.enemies = [];
+  });
+
+  it('enemy at right edge moves left toward player', () => {
+    const e = new Enemy(5, 1020, 300, 'normal');
+    const origX = e.x;
+    e.update(0.016);
+    expect(e.x).toBeLessThan(origX);
+  });
+});

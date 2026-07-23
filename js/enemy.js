@@ -160,6 +160,9 @@ export class Enemy {
       this.hp = Math.floor(this.hp * 1.3);
       this.maxHp = this.hp;
     }
+    // Triple HP
+    this.hp = Math.floor(this.hp * 3);
+    this.maxHp = this.hp;
     this.skillTimer = rand(3, 6);
     this.skillCooldown = 0;
     if (this.type === 'tank') {
@@ -622,6 +625,19 @@ export class Enemy {
 
     this.x = clamp(this.x, -20, W + 20);
     this.y = clamp(this.y, -20, H + 20);
+
+    // Edge redirect: if at clamped edge, nudge toward player
+    if (player) {
+      if ((this.x <= -15 || this.x >= W + 15) || (this.y <= -15 || this.y >= H + 15)) {
+        const pdx = player.x - this.x;
+        const pdy = player.y - this.y;
+        const pd = Math.hypot(pdx, pdy);
+        if (pd > 0) {
+          this.x += (pdx / pd) * this.speed * 0.5;
+          this.y += (pdy / pd) * this.speed * 0.5;
+        }
+      }
+    }
 
     const finalD = Math.hypot(player.x - this.x, player.y - this.y);
     if (finalD < this.size * 0.5 + player.size * 0.3) {
