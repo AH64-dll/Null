@@ -113,6 +113,32 @@ describe('Enemy HP ×3', () => {
   });
 });
 
+describe('Dasher enemy', () => {
+  beforeEach(() => {
+    state.kills = 0;
+    state.wave = 6;
+    state.player = { x: 300, y: 300, hp: 70, maxHp: 70, size: 40, takeDamage: () => {} };
+    state.enemies = [];
+    state.particles = [];
+    state.floatingTexts = [];
+  });
+
+  it('creates a dasher with dash timer', () => {
+    const e = new Enemy(5, 100, 100, 'dasher');
+    expect(e.dashTimer).toBeDefined();
+    expect(e.dashing).toBe(false);
+  });
+
+  it('dasher dashes toward player when timer expires', () => {
+    const e = new Enemy(5, 100, 100, 'dasher');
+    e.dashTimer = 0;
+    e.dashWindup = 0;
+    const origX = e.x;
+    e.update(0.2);
+    expect(e.x).not.toBe(origX);
+  });
+});
+
 describe('Enemy edge-stuck fix', () => {
   beforeEach(() => {
     state.kills = 0;

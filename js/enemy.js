@@ -130,6 +130,14 @@ export class Enemy {
       this.maxShieldHp = this.shieldHp;
       this.speed = 0.52 + Math.min(value * 0.0195, 1.3);
       this.size = 28 + Math.min(value * 0.5, 32);
+    } else if (this.type === 'dasher') {
+      this.hp = value * 2 + 4;
+      this.speed = 0.8 + Math.min(value * 0.025, 1.4);
+      this.size = 20 + Math.min(value * 0.4, 24);
+      this.dashTimer = rand(3, 5);
+      this.dashWindup = 0;
+      this.dashing = false;
+      this.dashRange = 120;
     } else if (this.type === 'explosive') {
       this.hp = value * 1.2 + 3;
       this.speed = 1.04 + Math.min(value * 0.0325, 2.34);
@@ -582,6 +590,35 @@ export class Enemy {
         this.y += (dy / d) * this.speed;
       }
       this.angle += dt * 0.2;
+    } else if (this.type === 'dasher') {
+      this.dashTimer -= dt;
+      if (this.dashWindup > 0) {
+        this.dashWindup -= dt;
+        if (this.dashWindup <= 0) {
+          this.dashing = true;
+          const pdx = player.x - this.x;
+          const pdy = player.y - this.y;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 0) {
+            this.x += (pdx / pd) * this.dashRange;
+            this.y += (pdy / pd) * this.dashRange;
+          }
+          for (let i = 0; i < 8; i++) {
+            state.particles.push(new Particle(this.x, this.y, rand(-6, 6), rand(-6, 6), rand(2, 4), '#666', rand(0.2, 0.4)));
+          }
+          this.dashing = false;
+        }
+      } else {
+        if (this.dashTimer <= 0) {
+          this.dashTimer = rand(3, 5);
+          this.dashWindup = 0.6;
+        }
+        if (d > 0) {
+          this.x += (dx / d) * this.speed;
+          this.y += (dy / d) * this.speed;
+        }
+      }
+      this.angle += dt * 0.5;
     } else if (this.type === 'elite') {
       if (this.surgeCharging) {
         this.surgeCharge -= dt;
@@ -791,6 +828,15 @@ export class Enemy {
       ctx.beginPath();
       ctx.arc(0, 0, bgSize + 4 + fz * 4, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (this.type === 'dasher') {
+      if (this.dashWindup > 0) {
+        const wp = 1 - this.dashWindup / 0.6;
+        ctx.strokeStyle = `rgba(100,100,100,${0.1 + wp * 0.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 3 + wp * 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     } else if (this.type === 'elite') {
       const ep = Math.sin(Date.now() * 0.006) * 0.5 + 0.5;
       ctx.strokeStyle = `rgba(150,40,40,${0.06 + ep * 0.1})`;
