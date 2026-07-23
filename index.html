@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NULL - The Number Zero</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="game-wrapper">
+  <canvas id="gameCanvas"></canvas>
+  <div id="ui-overlay">
+    <!-- Stark Ledger Document HUD -->
+    <div id="hud" class="hidden">
+      <!-- Top Left: Subject Case & Ledger Bars -->
+      <div id="hud-top-left" class="hud-panel">
+        <div id="player-title-row">
+          <span id="player-name-badge">ZERO</span>
+          <span id="player-stage-badge">NOTATION — NON-VALUE</span>
+        </div>
+        <div id="hp-bar-wrapper">
+          <div id="hp-bar-container">
+            <div id="hp-bar"></div>
+            <div id="shield-bar"></div>
+          </div>
+          <span id="player-hp">Vitality: 100 / 100</span>
+        </div>
+        <div id="value-bar-wrapper">
+          <div id="value-bar-container">
+            <div id="value-bar"></div>
+          </div>
+          <span id="player-value">Absorbed Value: 0</span>
+        </div>
+      </div>
+
+      <!-- Top Center: Wave & Ledger Entry -->
+      <div id="hud-top-center" class="hud-panel">
+        <div id="wave-badge"><span id="wave-display">COLUMN I</span></div>
+        <div id="enemy-badge">Active Entities: <span id="enemy-count">0</span></div>
+        <div id="score-badge">Tally: <span id="score">0</span></div>
+        <div id="kill-counter-ledger" class="ledger-counter">Audit K: <span id="kill-counter-k">K0 ×1.00</span></div>
+      </div>
+
+      <!-- Top Right: Telemetry & Multipliers -->
+      <div id="hud-top-right" class="hud-panel">
+        <div class="telemetry-item"><span class="telemetry-label">Reduction / Sec</span><span id="dps-counter" class="telemetry-value">0.0</span></div>
+        <div class="telemetry-item"><span class="telemetry-label">Enemies Absorbed</span><span id="kill-count" class="telemetry-value">0</span></div>
+        <div class="telemetry-item"><span class="telemetry-label">Multiplier</span><span id="multiplier-display" class="telemetry-value">×1.0</span></div>
+        <div class="telemetry-item"><span class="telemetry-label">Audit Threat</span><span id="threat-level" class="telemetry-value">LVL 1</span></div>
+      </div>
+
+      <!-- Relics & Buffs Tray -->
+      <div id="hud-sub-bar">
+        <div id="relic-tray"></div>
+        <div id="buff-indicators"></div>
+        <div id="operator-indicator"></div>
+      </div>
+
+      <!-- Bottom Ledger Controls Bar -->
+      <div id="hud-bottom-skills">
+        <div class="skill-card" id="skill-gun">
+          <span class="skill-key">LMB</span>
+          <div class="skill-info">
+            <span class="skill-name">PROJECTED RAY</span>
+            <span id="gun-status" class="skill-status">Ready</span>
+          </div>
+        </div>
+        <div class="skill-card" id="skill-sword">
+          <span class="skill-key">RMB</span>
+          <div class="skill-info">
+            <span class="skill-name">REDUCTION BLADE</span>
+            <span id="sword-combo-step" class="skill-status">Chain 1/3</span>
+          </div>
+        </div>
+        <div class="skill-card" id="skill-dodge">
+          <span class="skill-key">SPACE</span>
+          <div class="skill-info">
+            <span class="skill-name">EVANESCE</span>
+            <span id="dodge-status" class="skill-status">Ready</span>
+          </div>
+          <div id="perfect-dodge-indicator" class="hidden">Counter Ready</div>
+        </div>
+        <div class="skill-card" id="skill-op">
+          <span class="skill-key">Q</span>
+          <div class="skill-info">
+            <span class="skill-name">OPERATOR</span>
+            <span id="op-status" class="skill-status">[+] Add</span>
+          </div>
+        </div>
+        <div class="skill-card" id="skill-infinity">
+          <span class="skill-key">E</span>
+          <div class="skill-info">
+            <span class="skill-name">INFINITY</span>
+            <span id="infinity-status" class="skill-status">0%</span>
+          </div>
+          <div id="infinity-bar-fill"></div>
+        </div>
+        <div class="skill-card" id="skill-overflow">
+          <span class="skill-key">SHIFT</span>
+          <div class="skill-info">
+            <span class="skill-name">OVERFLOW</span>
+            <span id="overflow-status" class="skill-status">Ready</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Combo Counter Widget -->
+      <div id="combo-widget" class="hidden">
+        <div id="combo-number">0×</div>
+        <div id="combo-label">Combinatorial Surge</div>
+        <div id="combo-timer-bar"><div id="combo-timer-fill"></div></div>
+      </div>
+
+      <!-- Perfect Dodge Banner -->
+      <div id="perfect-dodge-banner" class="hidden">
+        <div class="pd-text">PERFECT EVANESCE — TIME DILATION</div>
+        <div class="pd-sub">Press Attack to Nullify Target</div>
+      </div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="game-over" class="hidden">
+      <h1>CASE FILE CLOSED</h1>
+      <p class="epilogue-line" id="epilogue-text"></p>
+      <div id="epilogue-stats">
+        <p>Wave Reached: <span id="final-wave">0</span></p>
+        <p>Final Score: <span id="final-score">0</span></p>
+        <p>Final Value: <span id="final-value">0</span></p>
+        <p>Numbers Absorbed: <span id="final-kills">0</span></p>
+        <p id="epilogue-build">Build: <span id="final-build">—</span></p>
+      </div>
+      <p class="high-score-text">High Score: <span id="high-score">0</span></p>
+      <button id="restart-btn">BEGIN AGAIN</button>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="start-screen">
+      <h1>N U L L</h1>
+      <p class="subtitle">The Number Zero</p>
+      <p class="tagline">Absorb. Grow. Dominate.</p>
+      <div class="controls-info">
+        <p><strong>WASD</strong> — Move</p>
+        <p><strong>Left Mouse (LMB)</strong> — Fast Gun Projectile (Ranged)</p>
+        <p><strong>Right Mouse (RMB)</strong> — Stylish Sword Combos & Launchers</p>
+        <p><strong>SPACE</strong> — Dodge (Perfect Dodge triggers Slow-Mo & Counter)</p>
+        <p><strong>Q</strong> — Swap Operator Stance</p>
+        <p><strong>E</strong> — Infinity Burst</p>
+        <p><strong>SHIFT</strong> — Overflow State</p>
+      </div>
+      <div id="mode-select">
+        <button class="mode-btn selected" data-mode="normal">NORMAL</button>
+        <button class="mode-btn" data-mode="endless">ENDLESS</button>
+        <button class="mode-btn" data-mode="daily">DAILY</button>
+      </div>
+      <div id="daily-seed-display" class="hidden"></div>
+      <label id="accessibility-label" class="codex-btn" style="font-size:12px;cursor:pointer;display:block;margin:4px auto;width:fit-content">
+        <input type="checkbox" id="accessibility-toggle"> Reduce motion / screen effects
+      </label>
+      <button id="choose-char-btn" class="codex-btn">CHOOSE DIGIT</button>
+      <button id="start-btn">BEGIN</button>
+      <button id="codex-btn" class="codex-btn">CODEX</button>
+      <button id="achievements-btn" class="codex-btn">ACHIEVEMENTS</button>
+    </div>
+
+    <div id="achievements-viewer" class="hidden">
+      <h1>ACHIEVEMENTS</h1>
+      <div class="achievement-count"></div>
+      <div id="achievement-list"></div>
+      <button id="achievements-close-btn" class="codex-btn">CLOSE</button>
+    </div>
+
+    <div id="character-select" class="hidden">
+      <h1>SELECT DIGIT</h1>
+      <p class="char-select-subtitle">Choose your starting numeral</p>
+      <div id="character-cards"></div>
+      <div class="char-best-wave">Best Wave: <span id="best-wave-display">0</span></div>
+      <button id="char-back-btn" class="codex-btn">BACK</button>
+    </div>
+
+    <div id="codex-viewer" class="hidden">
+      <h1>CODEX</h1>
+      <div id="codex-entries"></div>
+      <button id="codex-close-btn">CLOSE</button>
+    </div>
+
+    <div id="boss-nameplate" class="hidden">
+      <div id="boss-nameplate-symbol"></div>
+      <div>
+        <div id="boss-nameplate-name"></div>
+        <div id="boss-nameplate-subtitle">Warden of the Ledger</div>
+        <div id="boss-hp-container"><div id="boss-hp-bar"></div></div>
+      </div>
+    </div>
+
+    <div id="choice-screen" class="hidden">
+      <div id="choice-header">CHOOSE YOUR GROWTH</div>
+      <div id="choice-cards"></div>
+    </div>
+
+    <div id="spec-screen" class="hidden">
+      <div id="spec-header">SPECIALIZE</div>
+      <div id="spec-desc">Choose how your evolution manifests</div>
+      <div id="spec-cards"></div>
+    </div>
+  </div>
+</div>
+<script src="js/game.js"></script>
+</body>
+</html>

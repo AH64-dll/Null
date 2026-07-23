@@ -1,0 +1,663 @@
+import { ctx, W, H } from './canvas.js';
+import { rand, randInt, clamp, rng, effectiveValue } from './utils.js';
+import { Particle, FloatingText, MathSymbol } from './effects.js';
+import { Player } from './player.js';
+import { Clone, LedgerFragmentPickup } from './powerups.js';
+import { initAudio, playDash } from './audio.js';
+import { state } from './state.js';
+import { startWave, endWave, spawnEnemy } from './wave.js';
+import { updateHUD, showChoiceScreen, hideChoiceScreen, showSpecializationChoiceScreen, hideSpecializationChoiceScreen, showEpilogue, renderCodex, renderAchievements, renderCharacterSelect } from './ui.js';
+import { initHazards, updateHazards, drawHazards } from './hazards.js';
+import { REST_FLAVOR, LEDGER_FRAGMENTS } from '../data/lore.js';
+
+window.keys = {};
+let mouseX = 0, mouseY = 0;
+window.mouseX = mouseX;
+window.mouseY = mouseY;
+
+let seededRand = null;
+function srand(seed) {
+  let s = seed | 0;
+  seededRand = function() {
+    s |= 0; s = s + 0x6D2B79F5 | 0;
+    let t = Math.imul(s ^ s >>> 15, 1 | s);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function rngFn() { return seededRand ? seededRand() : Math.random(); }
+window.rng = rngFn;
+
+const BIOMES = [
+  { waveMin: 0,  bg: '#ffffff', tint: '#f8f8f8', name: 'Origin',       accent: '#e8e8e8' },
+  { waveMin: 5,  bg: '#ffffff', tint: '#f2f5fa', name: 'Prime Field',  accent: '#dce6f0' },
+  { waveMin: 10, bg: '#ffffff', tint: '#faf5f2', name: 'Imaginary',    accent: '#f0e6dc' },
+  { waveMin: 15, bg: '#ffffff', tint: '#f2faf5', name: 'Transcendent', accent: '#dcf0e6' },
+  { waveMin: 20, bg: '#ffffff', tint: '#faf2f5', name: '∞',            accent: '#f0dce6' },
+];
+
+function getBiome() {
+  let biome = BIOMES[0];
+  for (const b of BIOMES) {
+    if (state.wave >= b.waveMin) biome = b;
+  }
+  return biome;
+}
+
+const ACHIEVEMENTS = [
+  { id: 'firstKill',   name: 'First Blood',     desc: 'Kill your first enemy',                     check: () => state.kills >= 1 },
+  { id: 'value10',     name: 'Value',           desc: 'Reach absorbed value 10',                   check: () => state.player && state.player.value >= 10 },
+  { id: 'value50',     name: 'Milestone',       desc: 'Reach absorbed value 50',                   check: () => state.player && state.player.value >= 50 },
+  { id: 'value200',    name: 'Crowned',         desc: 'Reach absorbed value 200',                  check: () => state.player && state.player.value >= 200 },
+  { id: 'wave5',       name: 'Survivor',        desc: 'Reach wave 5',                              check: () => state.wave >= 5 },
+  { id: 'wave10',      name: 'Veteran',         desc: 'Reach wave 10',                             check: () => state.wave >= 10 },
+  { id: 'wave15',      name: 'Overflow',        desc: 'Reach wave 15',                             check: () => state.wave >= 15 },
+  { id: 'wave20',      name: 'Unstoppable',     desc: 'Reach wave 20',                             check: () => state.wave >= 20 },
+  { id: 'wave25',      name: 'The Void',        desc: 'Reach wave 25',                             check: () => state.wave >= 25 },
+  { id: 'bossKill',    name: 'Warden Slayer',   desc: 'Defeat a boss',                             check: () => state.bossesDefeated > 0 },
+  { id: 'combo25',     name: 'Combo King',      desc: 'Reach a 25 combo streak',                   check: () => state.comboMilestones.has(25) },
+  { id: 'combo50',     name: 'Masterstroke',    desc: 'Reach a 50 combo streak',                   check: () => state.comboMilestones.has(50) },
+  { id: 'frag10',      name: 'Collector',       desc: 'Collect 10 Ledger Fragments',               check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 10; } catch(e) { return false; } } },
+  { id: 'fragAll',     name: 'Archivist',       desc: 'Collect all 20 Ledger Fragments',           check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 20; } catch(e) { return false; } } },
+  { id: 'relic3',      name: 'Relic Hoarder',   desc: 'Hold 3 relics at once',                     check: () => state.player && state.player.relics.length >= 3 },
+  { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)',                 check: () => state.selectedChar === 'h' && state.wave >= 10 },
+  { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)',            check: () => state.selectedChar === 'i' && state.wave >= 10 },
+  { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)',       check: () => state.selectedChar === '-1' && state.wave >= 10 },
+  { id: 'parry10',     name: 'Parry Master',    desc: 'Successfully parry 10 times',               check: () => state.parryCount >= 10 },
+];
+
+function checkAchievements() {
+  if (!state.unlockedAchievements) {
+    state.unlockedAchievements = JSON.parse(localStorage.getItem('nz_achievements') || '[]');
+  }
+  for (const a of ACHIEVEMENTS) {
+    if (!state.unlockedAchievements.includes(a.id) && a.check()) {
+      state.unlockedAchievements.push(a.id);
+      localStorage.setItem('nz_achievements', JSON.stringify(state.unlockedAchievements));
+      state.floatingTexts.push(new FloatingText(W / 2, H / 2 + 30, `🏆 ${a.name}`, '#b8953a', 3.0, null, 28));
+    }
+  }
+}
+
+function initGame() {
+  const modeKey = 'nullHighScore_' + (state.gameMode || 'normal');
+  state.highScore = parseInt(localStorage.getItem(modeKey) || '0');
+  state.player = new Player(state.selectedChar || '0');
+  state.clone = null;
+  if (state.player.charCfg && state.player.charCfg.clone) {
+    state.clone = new Clone(state.player);
+  }
+  state.enemies = [];
+  state.projectiles = [];
+  state.particles = [];
+  state.floatingTexts = [];
+  state.pickups = [];
+  state.powerups = [];
+  state.score = 0;
+  state.kills = 0;
+  state.gameTime = 0;
+  state.spawnTimer = 0;
+  state.difficulty = 1;
+  state.maxEnemies = 5;
+  state.combo = 0;
+  state.comboTimer = 0;
+  state.comboMilestones = new Set();
+  state.announcedMilestones = new Set();
+  state.wave = 0;
+  state.waveTimer = 0;
+  state.waveState = 'idle';
+  state.bossActive = false;
+  state.bossesDefeated = 0;
+  state.waveSpawnCount = 0;
+  state.hitstop = 0;
+  state.flashAlpha = 0;
+  state.specializationChoiceActive = false;
+
+  state.mathSymbols = [];
+  for (let i = 0; i < 20; i++) {
+    state.mathSymbols.push(new MathSymbol());
+  }
+  state.accessibilityMode = document.getElementById('accessibility-toggle').checked;
+  initHazards();
+}
+
+function update(dt) {
+  state.gameTime += dt;
+
+  if (state.comboTimer > 0) {
+    state.comboTimer -= dt;
+    if (state.comboTimer <= 0) {
+      state.combo = 0;
+      state.comboMilestones.clear();
+    }
+  }
+
+  const p = state.player;
+  if (p && p.ledgerDeficit > 0) {
+    p.ledgerDeficit -= dt;
+    if (p.invincible <= 0 && p.dashTimer <= 0) {
+      p.hp -= 1.5 * dt;
+      if (p.hp <= 0) {
+        p.hp = 0;
+        state.gameOver = true;
+      }
+    }
+    if (p.ledgerDeficit <= 0) {
+      p.ledgerDeficit = 0;
+    }
+  }
+
+  if (state.combo >= 10 && !state.comboMilestones.has(10)) {
+    state.comboMilestones.add(10);
+    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 80, 'CARRY THE ONE', '#111', 1.5, null, 28));
+    state.screenShake = 3;
+  }
+  if (state.combo >= 25 && !state.comboMilestones.has(25)) {
+    state.comboMilestones.add(25);
+    state.player.hp = Math.min(state.player.maxHp, state.player.hp + 20);
+    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, 'ROUND UP +20 HP', '#111', 1.5, null, 28));
+    state.screenShake = 3;
+  }
+  if (state.combo >= 50 && !state.comboMilestones.has(50)) {
+    state.comboMilestones.add(50);
+    for (const e of state.enemies) {
+      if (Math.hypot(state.player.x - e.x, state.player.y - e.y) < 200) {
+        e.takeDamage(30, state.player);
+      }
+    }
+    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, 'SIGNIFICANT FIGURES', '#111', 2.0, null, 32));
+    state.screenShake = 5;
+    state.flashAlpha = 0.3;
+  }
+
+  if (state.waveState === 'idle') {
+    startWave();
+  } else if (state.waveState === 'rest') {
+    if (document.getElementById('choice-screen').classList.contains('hidden')) {
+      state.waveTimer += dt;
+      if (state.waveTimer > 2) {
+        startWave();
+      }
+    }
+  } else if (state.waveState === 'active') {
+    const enemiesPerWave = 4 + state.wave * 2;
+    state.difficulty = 1 + state.wave * 1.5;
+    state.maxEnemies = enemiesPerWave;
+
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0 && state.enemies.length < state.maxEnemies && state.waveSpawnCount < state.maxEnemies) {
+      const spawnCount = Math.min(1 + Math.floor(state.wave / 3), 3);
+      for (let i = 0; i < spawnCount; i++) {
+        if (state.enemies.length < state.maxEnemies && state.waveSpawnCount < state.maxEnemies) {
+          spawnEnemy();
+          state.waveSpawnCount++;
+        }
+      }
+      state.spawnTimer = Math.max(1.2 - state.wave * 0.03, 0.3);
+    }
+
+    if (state.waveSpawnCount >= state.maxEnemies && state.enemies.length === 0 && !state.bossActive) {
+      endWave();
+    }
+  }
+
+  state.player.update(dt);
+
+  state.enemies = state.enemies.filter(e => {
+    const alive = e.update(dt);
+    return alive && !e.dead;
+  });
+
+  state.particles = state.particles.filter(p => { p.update(dt); return p.alive; });
+  state.floatingTexts = state.floatingTexts.filter(f => { f.update(dt); return f.alive; });
+
+  state.pickups = state.pickups.filter(p => {
+    p.update(dt);
+    if (p.alive && state.player && Math.hypot(p.x - state.player.x, p.y - state.player.y) < p.size + state.player.size * 0.3) {
+      if (p instanceof LedgerFragmentPickup) {
+        const frag = p.getFragment();
+        if (frag) {
+          if (!state.fragmentsPickedUp) state.fragmentsPickedUp = [];
+          if (!state.fragmentsPickedUp.includes(frag.id)) {
+            state.fragmentsPickedUp.push(frag.id);
+            localStorage.setItem('nz_fragments', JSON.stringify(state.fragmentsPickedUp));
+          }
+          state.floatingTexts.push(new FloatingText(p.x, p.y - 20, `📖 ${frag.text}`, '#887755', 3.5, null, 12));
+          state.score += 100;
+        }
+        for (let i = 0; i < 6; i++) {
+          state.particles.push(new Particle(p.x, p.y, rand(-2, 2), rand(-2, 2), rand(2, 4), '#c8b88a', rand(0.4, 0.7)));
+        }
+        return false;
+      }
+      if (p.type === 'hp') {
+        state.player.hp = Math.min(state.player.maxHp, state.player.hp + 30);
+      } else {
+        state.player.value += 5;
+        state.score += 50;
+      }
+      for (let i = 0; i < 10; i++) {
+        state.particles.push(new Particle(p.x, p.y, rand(-3, 3), rand(-3, 3), rand(2, 5), '#888', rand(0.3, 0.6)));
+      }
+      return false;
+    }
+    return p.alive;
+  });
+
+  if (state.clone) state.clone.update(dt);
+
+  state.projectiles = state.projectiles.filter(p => { p.update(dt); return p.alive; });
+
+  state.powerups = state.powerups.filter(p => {
+    p.update(dt);
+    if (p.alive && state.player && Math.hypot(p.x - state.player.x, p.y - state.player.y) < p.size + state.player.size * 0.3) {
+      if (p.type === 'dmg') {
+        state.player.dmgBuff = 2.0;
+        state.player.dmgBuffTimer = 5;
+        state.floatingTexts.push(new FloatingText(p.x, p.y - 20, 'DAMAGE UP!', '#333', 1.0, null, 18));
+      } else if (p.type === 'speed') {
+        state.player.speedBuff = 2.0;
+        state.player.speedBuffTimer = 5;
+        state.floatingTexts.push(new FloatingText(p.x, p.y - 20, 'SPEED UP!', '#333', 1.0, null, 18));
+      } else if (p.type === 'shield') {
+        state.player.shieldHp = 30;
+        state.floatingTexts.push(new FloatingText(p.x, p.y - 20, 'SHIELD!', '#333', 1.0, null, 18));
+      }
+      for (let i = 0; i < 12; i++) {
+        state.particles.push(new Particle(p.x, p.y, rand(-4, 4), rand(-4, 4), rand(3, 7), '#888', rand(0.3, 0.7)));
+      }
+      return false;
+    }
+    return p.alive;
+  });
+
+  for (const s of state.mathSymbols) s.update(dt);
+  updateHazards(dt);
+
+  if (rng() < 0.3) {
+    state.particles.push(new Particle(
+      rand(0, W), H + 5,
+      rand(-0.2, 0.2), rand(-1.0, -0.3),
+      rand(1, 3), 'rgba(0,0,0,0.04)', rand(3, 8)
+    ));
+  }
+
+  if (state.player.dashTimer > 0) {
+    for (const enemy of state.enemies) {
+      if (Math.hypot(state.player.x - enemy.x, state.player.y - enemy.y) < state.player.size * 0.5 + enemy.size * 0.5) {
+        enemy.takeDamage(5 + effectiveValue(state.player.value) * 0.3, state.player);
+      }
+    }
+  }
+
+  if (state.player.attackDuration > 0) {
+    state.player.checkSlashHit();
+  }
+
+  for (const p of state.particles) {
+    if (p.isDamageZone && p.alive) {
+      p.damageTimer -= dt;
+      if (p.damageTimer <= 0) {
+        p.damageTimer = 0.3;
+        for (const e of state.enemies) {
+          if (Math.hypot(p.x - e.x, p.y - e.y) < e.size * 0.5 + p.size && !e.dead) {
+            e.takeDamage(p.zoneDamage, state.player);
+          }
+        }
+      }
+    }
+  }
+
+  checkAchievements();
+
+  if (state.gameOver) {
+    showEpilogue();
+    return;
+  }
+
+  updateHUD();
+}
+
+function draw() {
+  for (const s of state.mathSymbols) s.draw();
+  drawHazards(ctx);
+  for (const p of state.pickups) p.draw();
+  for (const p of state.powerups) p.draw();
+  for (const e of state.enemies) e.draw();
+  for (const p of state.projectiles) p.draw();
+  for (const p of state.particles) p.draw();
+  if (state.player) state.player.draw();
+  if (state.clone) state.clone.draw();
+  for (const f of state.floatingTexts) f.draw();
+
+  if (state.gameRunning && state.combo > 1 && state.comboTimer > 0) {
+    const comboAlpha = clamp(state.comboTimer / 2, 0, 0.6);
+    const comboPulse = Math.sin(Date.now() * 0.01) * 2;
+    const comboGlow = Math.min(state.combo / 25, 1);
+    ctx.save();
+    ctx.translate(W / 2, 60);
+    const scale = 1 + Math.min(state.combo * 0.02, 0.2);
+    ctx.scale(scale, scale);
+
+    if (state.combo >= 10) {
+      ctx.shadowColor = `rgba(0,0,0,${0.1 + comboGlow * 0.15})`;
+      ctx.shadowBlur = 10 + comboGlow * 20;
+    }
+
+    ctx.fillStyle = `rgba(0,0,0,${comboAlpha})`;
+    const comboSize = 28 + Math.min(state.combo, 20);
+    ctx.font = `bold ${comboSize + comboPulse}px "Times New Roman", serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(`${state.combo}x COMBO`, 0, 0);
+    ctx.shadowBlur = 0;
+
+    if (state.combo >= 10) {
+      ctx.fillStyle = `rgba(0,0,0,${comboAlpha * 0.3 + comboGlow * 0.4})`;
+      ctx.fillRect(-comboSize * 1.5, comboSize * 0.4, comboSize * 3, 1 + comboGlow * 2);
+    }
+
+    if (state.combo >= 10 && state.comboTimer > 0.5) {
+      ctx.fillStyle = `rgba(0,0,0,${comboAlpha * 0.3})`;
+      ctx.font = '10px "Times New Roman", serif';
+      ctx.textBaseline = 'top';
+      const labels = [];
+      if (state.comboMilestones.has(10)) labels.push('✓ Carry');
+      if (state.comboMilestones.has(25)) labels.push('✓ Round');
+      if (state.comboMilestones.has(50)) labels.push('✓ SigFig');
+      if (labels.length > 0) ctx.fillText(labels.join(' '), 0, comboSize * 0.7);
+    }
+    ctx.restore();
+  }
+
+  if (state.waveState === 'rest' && state.player) {
+    const val = Math.floor(state.player.value);
+    let flavor = REST_FLAVOR[REST_FLAVOR.length - 1].text;
+    for (const entry of REST_FLAVOR) {
+      if (val >= entry.min) { flavor = entry.text; break; }
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    ctx.font = '13px "Times New Roman", serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(flavor, W / 2, H / 2 + 80);
+
+    const restDuration = state.restDuration || 6;
+    const remaining = Math.max(0, restDuration - state.waveTimer);
+    const barW = 120;
+    const barH = 3;
+    const barX = W / 2 - barW / 2;
+    const barY = H / 2 + 105;
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillRect(barX, barY, barW * (remaining / restDuration), barH);
+  }
+
+  ctx.strokeStyle = 'rgba(0,0,0,0.015)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 50) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y < H; y += 50) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(30, H - 20);
+  ctx.lineTo(W - 30, H - 20);
+  ctx.stroke();
+  for (let x = 50; x < W - 30; x += 60) {
+    ctx.beginPath(); ctx.moveTo(x, H - 16); ctx.lineTo(x, H - 24); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    ctx.font = '8px "Times New Roman", serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(String(Math.floor(x / 60)), x, H - 22);
+  }
+}
+
+let lastTime = 0;
+
+function gameLoop(time) {
+  const rawDt = Math.min((time - lastTime) / 1000, 0.05);
+  lastTime = time;
+
+  let dt = rawDt;
+  if (!state.accessibilityMode && state.hitstop > 0) {
+    dt = 0;
+    state.hitstop -= rawDt;
+    if (state.hitstop < 0) state.hitstop = 0;
+  }
+
+  if (state.perfectDodgeTimeDilation > 0) {
+    state.perfectDodgeTimeDilation -= rawDt;
+    if (state.perfectDodgeTimeDilation < 0) state.perfectDodgeTimeDilation = 0;
+  }
+
+  const worldDt = state.perfectDodgeTimeDilation > 0 ? dt * 0.2 : dt;
+
+  if (state.accessibilityMode) {
+    state.screenShake = 0;
+    state.screenShakeX = 0;
+    state.screenShakeY = 0;
+    state.flashAlpha = 0;
+    state.cameraZoom = 0;
+  } else {
+    if (state.screenShake > 0) {
+      state.screenShakeX = rand(-state.screenShake, state.screenShake);
+      state.screenShakeY = rand(-state.screenShake, state.screenShake);
+      state.screenShake *= 0.85;
+      if (state.screenShake < 0.1) state.screenShake = 0;
+    } else {
+      state.screenShakeX = 0;
+      state.screenShakeY = 0;
+    }
+
+    if (state.flashAlpha > 0) state.flashAlpha *= 0.9;
+    if (state.flashAlpha < 0.01) state.flashAlpha = 0;
+
+    if (state.cameraZoom > 0) {
+      state.cameraZoom -= rawDt * 1.2;
+      if (state.cameraZoom < 0) state.cameraZoom = 0;
+    }
+  }
+
+  const biome = getBiome();
+  ctx.fillStyle = biome.bg;
+  ctx.save();
+  ctx.translate(state.screenShakeX, state.screenShakeY);
+  if (state.cameraZoom > 0) {
+    const scale = 1 + state.cameraZoom * 0.15;
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-W / 2, -H / 2);
+  }
+  ctx.fillRect(-5, -5, W + 10, H + 10);
+
+  if (state.wave >= 5) {
+    ctx.fillStyle = biome.tint;
+    ctx.globalAlpha = 0.12;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+
+  if (state.gameRunning && !state.gameOver && !state.specializationChoiceActive) {
+    update(worldDt);
+    if (state.player && state.perfectDodgeTimeDilation > 0) {
+      state.player.update(dt);
+    }
+  }
+  draw();
+
+  ctx.restore();
+
+  if (state.perfectDodgeTimeDilation > 0) {
+    const grad = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, W * 0.6);
+    grad.addColorStop(0, 'rgba(255, 215, 0, 0)');
+    grad.addColorStop(1, 'rgba(255, 215, 0, 0.25)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  if (state.flashAlpha > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${state.flashAlpha})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  if (state.player && state.gameRunning && !state.gameOver) {
+    const hpPct = state.player.hp / state.player.maxHp;
+    state.vignetteAlpha = hpPct < 0.3 ? (0.3 - hpPct) * 1.5 : 0;
+    if (state.vignetteAlpha > 0) {
+      const grad = ctx.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, H * 0.7);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, `rgba(0,0,0,${state.vignetteAlpha * 0.5})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      if (Math.sin(Date.now() * 0.005) > 0) {
+        ctx.fillStyle = `rgba(0,0,0,${state.vignetteAlpha * 0.3})`;
+        ctx.font = '14px "Times New Roman", serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText('⚠ LOW HP', W / 2, H - 40);
+      }
+    }
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener('keydown', e => {
+  window.keys[e.key.toLowerCase()] = true;
+  const p = state.player;
+  if (!p || !state.gameRunning || state.gameOver) return;
+  if (e.key === ' ') {
+    e.preventDefault();
+    p.dash();
+  }
+  if (e.key === 'q' || e.key === 'Q') {
+    p.swapOperator();
+  }
+  if (e.key === 'Shift') {
+    e.preventDefault();
+    p.activateOverflow();
+  }
+  if (e.key === 'e' || e.key === 'E') {
+    p.activateInfinityBurst();
+  }
+});
+
+document.addEventListener('keyup', e => {
+  window.keys[e.key.toLowerCase()] = false;
+});
+
+document.getElementById('gameCanvas').addEventListener('mousemove', e => {
+  const rect = e.target.getBoundingClientRect();
+  mouseX = e.clientX - rect.left;
+  mouseY = e.clientY - rect.top;
+  window.mouseX = mouseX;
+  window.mouseY = mouseY;
+});
+
+document.getElementById('gameCanvas').addEventListener('contextmenu', e => {
+  e.preventDefault();
+});
+
+document.getElementById('gameCanvas').addEventListener('mousedown', e => {
+  if (!state.gameRunning || state.gameOver || !state.player) return;
+  const rect = e.target.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const angle = Math.atan2(my - state.player.y, mx - state.player.x);
+
+  if (e.button === 0) {
+    state.player.shootGun(angle);
+  } else if (e.button === 2) {
+    state.player.attackSword(angle);
+  }
+});
+
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    state.gameMode = btn.dataset.mode;
+    const seedDisplay = document.getElementById('daily-seed-display');
+    if (state.gameMode === 'daily') {
+      const today = new Date().toISOString().slice(0, 10);
+      seedDisplay.textContent = `Seed: ${today}`;
+      seedDisplay.classList.remove('hidden');
+    } else {
+      seedDisplay.classList.add('hidden');
+    }
+  });
+});
+
+document.getElementById('start-btn').addEventListener('click', () => {
+  initAudio();
+  document.getElementById('start-screen').classList.add('hidden');
+  if (state.gameMode === 'daily') {
+    const today = new Date().toISOString().slice(0, 10);
+    let seed = 0;
+    for (let i = 0; i < today.length; i++) seed = seed * 31 + today.charCodeAt(i);
+    srand(seed);
+  } else {
+    seededRand = null;
+  }
+  initGame();
+  state.gameRunning = true;
+});
+
+document.getElementById('achievements-btn').addEventListener('click', () => {
+  renderAchievements();
+  document.getElementById('start-screen').classList.add('hidden');
+  document.getElementById('achievements-viewer').classList.remove('hidden');
+});
+
+document.getElementById('achievements-close-btn').addEventListener('click', () => {
+  document.getElementById('achievements-viewer').classList.add('hidden');
+  document.getElementById('start-screen').classList.remove('hidden');
+});
+
+document.getElementById('accessibility-toggle').addEventListener('change', () => {
+  if (state) state.accessibilityMode = document.getElementById('accessibility-toggle').checked;
+});
+
+document.getElementById('choose-char-btn').addEventListener('click', () => {
+  renderCharacterSelect();
+  document.getElementById('start-screen').classList.add('hidden');
+  document.getElementById('character-select').classList.remove('hidden');
+});
+
+document.getElementById('char-back-btn').addEventListener('click', () => {
+  document.getElementById('character-select').classList.add('hidden');
+  document.getElementById('start-screen').classList.remove('hidden');
+});
+
+document.getElementById('codex-btn').addEventListener('click', () => {
+  document.getElementById('start-screen').classList.add('hidden');
+  renderCodex();
+  document.getElementById('codex-viewer').classList.remove('hidden');
+});
+
+document.getElementById('codex-close-btn').addEventListener('click', () => {
+  document.getElementById('codex-viewer').classList.add('hidden');
+  document.getElementById('start-screen').classList.remove('hidden');
+});
+
+document.getElementById('restart-btn').addEventListener('click', () => {
+  initAudio();
+  document.getElementById('game-over').classList.add('hidden');
+  initGame();
+  state.gameRunning = true;
+  state.gameOver = false;
+});
+
+document.addEventListener('show-choice', () => {
+  showChoiceScreen();
+});
+
+document.addEventListener('show-specialization-choice', (e) => {
+  showSpecializationChoiceScreen(e.detail.milestone);
+});
+
+initGame();
+requestAnimationFrame(gameLoop);

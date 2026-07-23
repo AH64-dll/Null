@@ -1,0 +1,161 @@
+import { ctx, W, H } from './canvas.js';
+import { rand, randInt, dist, clamp } from './utils.js';
+import { Particle, FloatingText } from './effects.js';
+import { LEDGER_FRAGMENTS } from '../data/lore.js';
+import { state } from './state.js';
+
+export class Pickup {
+  constructor(x, y, type) {
+    this.x = x; this.y = y;
+    this.type = type;
+    this.size = 15; this.alive = true; this.life = 8;
+    this.bob = rand(0, Math.PI * 2);
+  }
+  update(dt) {
+    this.bob += dt * 3;
+    this.life -= dt;
+    if (this.life <= 0) this.alive = false;
+  }
+  draw() {
+    const bobY = Math.sin(this.bob) * 3;
+    ctx.save();
+    ctx.translate(this.x, bobY);
+    ctx.font = '20px "Times New Roman", serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = this.type === 'hp' ? '#c44' : '#444';
+    ctx.fillText(this.type === 'hp' ? '+' : '∑', 0, 0);
+    const alpha = clamp(this.life / 2, 0, 1);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = 'rgba(0,0,0,0.05)';
+    ctx.beginPath();
+    ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+}
+
+export class LedgerFragmentPickup {
+  constructor(x, y, fragmentId) {
+    this.x = x; this.y = y;
+    this.fragmentId = fragmentId;
+    this.size = 14; this.alive = true; this.life = 10;
+    this.bob = rand(0, Math.PI * 2);
+    this.rot = 0;
+  }
+  update(dt) {
+    this.bob += dt * 2;
+    this.rot += dt * 0.5;
+    this.life -= dt;
+    if (this.life <= 0) this.alive = false;
+  }
+  draw() {
+    const bobY = Math.sin(this.bob) * 4;
+    ctx.save();
+    ctx.translate(this.x, bobY);
+    ctx.rotate(this.rot);
+    ctx.font = '16px "Times New Roman", serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#8a7a5a';
+    ctx.fillText('📄', 0, 0);
+    const alpha = clamp(this.life / 3, 0, 1);
+    ctx.globalAlpha = alpha * 0.5;
+    ctx.fillStyle = '#c8b88a';
+    ctx.beginPath();
+    ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+  getFragment() { return LEDGER_FRAGMENTS.find(f => f.id === this.fragmentId); }
+}
+
+export class Clone {
+  constructor(player) {
+    this.player = player;
+    this.x = player.x;
+    this.y = player.y;
+    this.hp = 50;
+    this.maxHp = 50;
+    this.size = player.size * 0.6;
+    this.posHistory = [];
+    this.delay = 0.35;
+    this.historyInterval = 0;
+  }
+  update(dt) {
+    this.maxHp = Math.max(50, Math.floor(this.player.maxHp * 0.5));
+    this.size = this.player.size * 0.6;
+    this.historyInterval += dt;
+    if (this.historyInterval >= 0.03) {
+      this.historyInterval = 0;
+      this.posHistory.push({ x: this.player.x, y: this.player.y });
+      const maxLen = Math.ceil(this.delay / 0.03);
+      if (this.posHistory.length > maxLen) this.posHistory.shift();
+      const idx = Math.min(this.posHistory.length - 1, Math.floor(this.posHistory.length * 0.7));
+      const target = this.posHistory[idx];
+      if (target) { this.x = target.x; this.y = target.y; }
+    }
+    for (const e of state.enemies) {
+      if (Math.hypot(e.x - this.x, e.y - this.y) < e.size * 0.5 + this.size * 0.4) {
+        if (!(this.player.charCfg && this.player.charCfg.phasing && this.player.phaseIntangible)) {
+          this.hp -= e.damage * 0.2;
+          if (this.hp <= 0) { this.hp = 0; state.gameOver = true; }
+        }
+      }
+    }
+  }
+  draw() {
+    if (this.hp <= 0) return;
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.globalAlpha = 0.5;
+    const bgSize = this.size * 0.9;
+    ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, bgSize, 0, Math.PI * 2);
+    ctx.stroke();
+    const hpW = this.size * 1.2;
+    const hpH = 3;
+    const hpY = -this.size * 0.8;
+    ctx.fillStyle = 'rgba(0,0,0,0.1)';
+    ctx.fillRect(-hpW / 2, hpY, hpW, hpH);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(-hpW / 2, hpY, hpW * (this.hp / this.maxHp), hpH);
+    const fontSize = Math.max(10, this.size * 0.4);
+    ctx.font = `${fontSize}px "Times New Roman", serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillText('½', 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+}
+
+export class Powerup {
+  constructor(x, y, type) {
+    this.x = x; this.y = y;
+    this.type = type;
+    this.size = 16; this.alive = true; this.life = 6;
+    this.bob = rand(0, Math.PI * 2);
+  }
+  update(dt) {
+    this.bob += dt * 3;
+    this.life -= dt;
+    if (this.life <= 0) this.alive = false;
+  }
+  draw() {
+    const bobY = Math.sin(this.bob) * 3;
+    ctx.save();
+    ctx.translate(this.x, bobY);
+    const pulse = Math.sin(Date.now() * 0.005) * 0.15 + 0.85;
+    ctx.globalAlpha = clamp(this.life / 2, 0, 1);
+    ctx.font = `${22 * pulse}px "Times New Roman", serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const icons = { dmg: '×', speed: '→', shield: '⊡' };
+    ctx.fillStyle = '#555';
+    ctx.fillText(icons[this.type] || '?', 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+}

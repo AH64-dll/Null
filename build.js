@@ -1,0 +1,41 @@
+import { readFileSync, writeFileSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+const ORDER = [
+  'js/canvas.js',
+  'js/utils.js',
+  'js/state.js',
+  'js/audio.js',
+  'data/lore.js',
+  'data/enemies.js',
+  'data/operators.js',
+  'data/relics.js',
+  'js/effects.js',
+  'js/hazards.js',
+  'js/powerups.js',
+  'js/enemy.js',
+  'js/boss.js',
+  'js/player.js',
+  'js/wave.js',
+  'js/ui.js',
+  'js/main.js'
+];
+
+let output = '// NULL — The Number Zero (built deployment bundle)\n';
+output += '// All game logic in a single file for file:// protocol compatibility\n\n';
+
+for (const rel of ORDER) {
+  const code = readFileSync(join(__dirname, rel), 'utf-8');
+  const stripped = code
+    .split('\n')
+    .filter(l => !l.trim().startsWith('import ') && !l.trim().startsWith('export {'))
+    .map(l => l.replace(/^export (function|class|const|let) /, '$1 '))
+    .join('\n');
+  output += `// === ${rel} ===\n${stripped}\n\n`;
+}
+
+writeFileSync(join(__dirname, 'js', 'game.js'), output);
+console.log('Built js/game.js successfully');
