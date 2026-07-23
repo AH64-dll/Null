@@ -286,6 +286,48 @@ describe('Player fireGun operator dispatch', () => {
   });
 });
 
+describe('Player attack operator dispatch', () => {
+  beforeEach(() => {
+    state.enemies = [{ x: 260, y: 200, dead: false, hp: 100, maxHp: 100, size: 20, takeDamage: () => {} }];
+    state.particles = [];
+    state.floatingTexts = [];
+    state.player = new Player('0');
+    state.player.x = 200;
+    state.player.y = 200;
+    state.player.operators = ['add'];
+    state.player.activeOpIndex = 0;
+    state.player.attackCooldown = 0;
+    state.player.hitEnemies = new Set();
+    state.player.slashRadius = 60;
+    state.player.slashAngle = 0;
+    state.player.speed = 3.5;
+    state.player.dashCooldown = 0;
+  });
+
+  it('add operator attack produces particles and hit', () => {
+    const before = state.particles.length;
+    state.player.attack(0);
+    expect(state.particles.length).toBeGreaterThan(before);
+  });
+
+  it('multiply operator attack applies damage twice (X-slash)', () => {
+    let hitCount = 0;
+    state.enemies[0].takeDamage = () => hitCount++;
+    state.player.operators = ['multiply'];
+    state.player.attack(0);
+    expect(hitCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it('subtract operator attack pulls enemy toward player', () => {
+    state.player.operators = ['subtract'];
+    const origX = state.enemies[0].x;
+    state.player.attack(0);
+    const dx = state.enemies[0].x - state.player.x;
+    const origDx = origX - state.player.x;
+    expect(Math.abs(dx)).toBeLessThan(Math.abs(origDx));
+  });
+});
+
 describe('BombProjectile', () => {
   it('creates a bomb with fuse and damage', () => {
     const b = new BombProjectile(100, 200, 5);

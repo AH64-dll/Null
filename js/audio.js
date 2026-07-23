@@ -40,3 +40,104 @@ export function playPerfectDodge() { playTone(1200, 0.2, 'sine', 0.08); setTimeo
 export function playOperatorEq() { playTone(600, 0.08, 'sine', 0.05); setTimeout(() => playTone(900, 0.06, 'square', 0.03), 40); }
 export function playCounter() { playTone(150, 0.25, 'sawtooth', 0.09); setTimeout(() => playTone(880, 0.15, 'square', 0.07), 50); }
 
+// ── Background music system ──
+const MUSIC = {
+  track1: null,
+  track2: null,
+  activeTrack: 0,
+  volume: 0.25,
+  crossfading: false,
+  crossfadeProgress: 0,
+  crossfadeFrom: 0,
+  crossfadeTo: 0,
+  crossfadeDur: 2.0,
+};
+
+export function initMusic() {
+  if (MUSIC.track1) return;
+  MUSIC.track1 = new Audio('music/Vector Bloom.mp3');
+  MUSIC.track2 = new Audio('music/Vector Bloom(1).mp3');
+  MUSIC.track1.loop = true;
+  MUSIC.track2.loop = true;
+  MUSIC.track1.volume = 0;
+  MUSIC.track2.volume = 0;
+  MUSIC.track1.preload = 'auto';
+  MUSIC.track2.preload = 'auto';
+}
+
+export function startMusic() {
+  initMusic();
+  MUSIC.activeTrack = 1;
+  MUSIC.track1.volume = MUSIC.volume;
+  MUSIC.track2.volume = 0;
+  MUSIC.track2.pause();
+  MUSIC.track2.currentTime = 0;
+  MUSIC.track1.currentTime = 0;
+  MUSIC.track1.play().catch(() => {});
+}
+
+export function stopMusic() {
+  if (MUSIC.track1) { MUSIC.track1.pause(); MUSIC.track1.currentTime = 0; MUSIC.track1.volume = 0; }
+  if (MUSIC.track2) { MUSIC.track2.pause(); MUSIC.track2.currentTime = 0; MUSIC.track2.volume = 0; }
+  MUSIC.activeTrack = 0;
+  MUSIC.crossfading = false;
+}
+
+export function updateMusic(dt, wave, bossActive) {
+  if (!MUSIC.track1) return;
+
+  // Determine desired track:
+  //   track 1 for waves 1-7, track 2 for waves 8+
+  //   boss fights: placeholder — keeps current track (swap in boss track later)
+  let desired;
+  if (bossActive) {
+    desired = MUSIC.activeTrack || 1;
+  } else {
+    desired = wave >= 8 ? 2 : 1;
+  }
+
+  // Begin crossfade if desired track differs
+  if (desired !== MUSIC.activeTrack && !MUSIC.crossfading && MUSIC.activeTrack !== 0) {
+    MUSIC.crossfading = true;
+    MUSIC.crossfadeProgress = 0;
+    MUSIC.crossfadeFrom = MUSIC.activeTrack;
+    MUSIC.crossfadeTo = desired;
+    MUSIC.crossfadeDur = 2.0;
+
+    const toEl = desired === 1 ? MUSIC.track1 : MUSIC.track2;
+    toEl.volume = 0;
+    toEl.currentTime = 0;
+    toEl.play().catch(() => {});
+  }
+
+  // Ramp volumes during crossfade
+  if (MUSIC.crossfading) {
+    MUSIC.crossfadeProgress += dt;
+    const t = Math.min(MUSIC.crossfadeProgress / MUSIC.crossfadeDur, 1);
+    const fromEl = MUSIC.crossfadeFrom === 1 ? MUSIC.track1 : MUSIC.track2;
+    const toEl = MUSIC.crossfadeTo === 1 ? MUSIC.track1 : MUSIC.track2;
+    fromEl.volume = MUSIC.volume * (1 - t);
+    toEl.volume = MUSIC.volume * t;
+    if (t >= 1) {
+      fromEl.pause();
+      fromEl.currentTime = 0;
+      fromEl.volume = 0;
+      MUSIC.activeTrack = MUSIC.crossfadeTo;
+      MUSIC.crossfading = false;
+    }
+  }
+  // Ensure the active track is playing at correct volume if not crossfading
+  else if (MUSIC.activeTrack !== 0) {
+    const activeEl = MUSIC.activeTrack === 1 ? MUSIC.track1 : MUSIC.track2;
+    if (activeEl.paused) activeEl.play().catch(() => {});
+  }
+}
+
+export function setMusicVolume(v) {
+  MUSIC.volume = v;
+  if (!MUSIC.crossfading && MUSIC.activeTrack !== 0) {
+    const el = MUSIC.activeTrack === 1 ? MUSIC.track1 : MUSIC.track2;
+    if (el) el.volume = v;
+  }
+}
+

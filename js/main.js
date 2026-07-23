@@ -3,7 +3,7 @@ import { rand, randInt, clamp, rng, effectiveValue } from './utils.js';
 import { Particle, FloatingText, MathSymbol } from './effects.js';
 import { Player } from './player.js';
 import { Clone, LedgerFragmentPickup } from './powerups.js';
-import { initAudio, playDash } from './audio.js';
+import { initAudio, playDash, initMusic, startMusic, stopMusic, updateMusic } from './audio.js';
 import { state } from './state.js';
 import { startWave, endWave, spawnEnemy } from './wave.js';
 import { updateHUD, showChoiceScreen, hideChoiceScreen, showSpecializationChoiceScreen, hideSpecializationChoiceScreen, showEpilogue, renderCodex, renderAchievements, renderCharacterSelect } from './ui.js';
@@ -123,6 +123,8 @@ function initGame() {
 
 function update(dt) {
   state.gameTime += dt;
+
+  updateMusic(dt, state.wave, state.bossActive);
 
   if (state.comboTimer > 0) {
     state.comboTimer -= dt;
@@ -311,6 +313,7 @@ function update(dt) {
   checkAchievements();
 
   if (state.gameOver) {
+    stopMusic();
     showEpilogue();
     return;
   }
@@ -593,6 +596,7 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
 
 document.getElementById('start-btn').addEventListener('click', () => {
   initAudio();
+  initMusic();
   document.getElementById('start-screen').classList.add('hidden');
   if (state.gameMode === 'daily') {
     const today = new Date().toISOString().slice(0, 10);
@@ -604,6 +608,7 @@ document.getElementById('start-btn').addEventListener('click', () => {
   }
   initGame();
   state.gameRunning = true;
+  startMusic();
 });
 
 document.getElementById('achievements-btn').addEventListener('click', () => {
@@ -644,11 +649,14 @@ document.getElementById('codex-close-btn').addEventListener('click', () => {
 });
 
 document.getElementById('restart-btn').addEventListener('click', () => {
+  stopMusic();
   initAudio();
+  initMusic();
   document.getElementById('game-over').classList.add('hidden');
   initGame();
   state.gameRunning = true;
   state.gameOver = false;
+  startMusic();
 });
 
 document.addEventListener('show-choice', () => {

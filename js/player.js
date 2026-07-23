@@ -691,15 +691,17 @@ export class Player {
     else if (op.symbol === '−') playOperatorSub();
     else if (op.symbol === '÷') playOperatorDiv();
 
-    this.checkSlashHit();
+    this.checkSlashHit(op);
     return true;
   }
 
-  checkSlashHit() {
+  checkSlashHit(op) {
     const cx = this.x + Math.cos(this.slashAngle) * this.size * 0.3;
     const cy = this.y + Math.sin(this.slashAngle) * this.size * 0.3;
-    const op = OPERATORS[this.operators[this.activeOpIndex]];
-    if (!op) return;
+    if (!op) {
+      op = OPERATORS[this.operators[this.activeOpIndex]];
+      if (!op) return;
+    }
     const arcRad = (op.arc || 90) * (Math.PI / 180) * 0.5;
     const effectiveRadius = this.slashRadius * (1 + (this.slashRadiusBonus || 0));
 
@@ -713,89 +715,94 @@ export class Player {
         while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
         if (Math.abs(angleDiff) > arcRad) continue;
 
-        const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-        const ev = effectiveValue(this.value);
-        let dmg;
-        if (op.dmgScale) dmg = (ev * op.dmgScale) * totalDmgBuff;
-        else if (op.dmg) dmg = (op.dmg + ev * 0.3) * totalDmgBuff;
-        else dmg = (10 + ev * 0.5) * totalDmgBuff;
-
-        if (this.overflowActive) dmg *= 2;
-
-        // Momentum: chaining hits on the SAME enemy within the window stacks bonus dmg.
-        if (this.hasRelic && this.hasRelic('momentum')) {
-          if (this.momentumEnemy === enemy && this.momentumTimer > 0) {
-            this.momentumStacks = Math.min(this.momentumStacks + 1, 5);
-          } else {
-            this.momentumStacks = 0;
+        if (op.symbol === '×') {
+          this.applyMeleeDamage(enemy, op);
+          this.applyMeleeDamage(enemy, op);
+        } else if (op.symbol === '−') {
+          this.applyMeleeDamage(enemy, op);
+          if (!enemy.dead) {
+            const pullAngle = Math.atan2(this.y - enemy.y, this.x - enemy.x);
+            enemy.x += Math.cos(pullAngle) * 80;
+            enemy.y += Math.sin(pullAngle) * 80;
           }
-          this.momentumEnemy = enemy;
-          this.momentumTimer = 1.0;
-          if (this.momentumStacks > 0) dmg *= (1 + 0.1 * this.momentumStacks);
-        }
-
-        this.hitCounter++;
-        const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
-        if (carried) {
-          dmg *= 2.5;
-          state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 30, 'CARRIED!', '#b14cff', 0.6, null, 18));
-          this.relicVFX('#b14cff');
-          playMilestone();
-        }
-
-        state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 10, Math.floor(dmg).toString(), '#666', 0.5, null, 12));
-
-        if (enemy.takeDamage(dmg, this)) {
-          this.hitEnemies.add(enemy);
-
-          if (this.comboShield) {
-            this.swordComboCount++;
-            this.swordComboWindow = 1.5;
-            if (this.swordComboCount >= 5) {
-              this.swordComboCount = 0;
-              this.invincible = Math.max(this.invincible, 0.4);
-              state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 20, '♛ WARD', '#111', 0.6, null, 18));
-            }
-          }
-
-          const hitColor = this.swordComboStep === 2 ? '#ff9100' : '#00e5ff';
-          for (let i = 0; i < 12; i++) {
-            const a = rand(0, Math.PI * 2);
-            state.particles.push(new Particle(
-              enemy.x, enemy.y,
-              Math.cos(a) * rand(3, 9), Math.sin(a) * rand(3, 9),
-              rand(2, 5), hitColor, rand(0.2, 0.5)
-            ));
-          }
-          state.particles.push(new ExpandingRing(enemy.x, enemy.y, hitColor));
-
-          if (op.symbol === '÷' && enemy.hp <= 0) {
-            const splitVal = Math.max(1, Math.floor(enemy.value * 0.4));
-            for (let i = 0; i < (op.splitCount || 3); i++) {
-              const frag = new Enemy(splitVal, enemy.x + rand(-25, 25), enemy.y + rand(-25, 25), enemy.origType || 'normal');
-              frag.size = Math.max(8, enemy.size * 0.45);
-              frag.hp = Math.max(2, Math.floor(enemy.maxHp * 0.25));
+        } else if (op.symbol === '÷') {
+          this.applyMeleeDamage(enemy, op);
+          if (enemy.hp <= 0 && op.splitCount) {
+            for (let i = 0; i < op.splitCount; i++) {
+              const frag = new Enemy(Math.max(1, Math.floor(enemy.value / op.splitCount)), enemy.x + rand(-15, 15), enemy.y + rand(-15, 15), enemy.origType || 'normal');
+              frag.size = Math.max(8, enemy.size * 0.4);
+              frag.hp = Math.max(2, Math.floor(enemy.maxHp * 0.2));
               frag.maxHp = frag.hp;
               state.enemies.push(frag);
             }
-            state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 20, '÷ ÷ ÷', '#555', 0.6, null, 14));
           }
-
-          if (op.symbol === '−') {
-            const pullForce = op.pullForce || 150;
-            const pullAngle = Math.atan2(this.y - enemy.y, this.x - enemy.x);
-            enemy.x += Math.cos(pullAngle) * pullForce * 0.05;
-            enemy.y += Math.sin(pullAngle) * pullForce * 0.05;
-          }
-
-          if (op.knockback) {
+        } else {
+          this.applyMeleeDamage(enemy, op);
+          if (!enemy.dead && op.knockback) {
             const kbAngle = Math.atan2(enemy.y - this.y, enemy.x - this.x);
             enemy.x += Math.cos(kbAngle) * op.knockback * 0.5;
             enemy.y += Math.sin(kbAngle) * op.knockback * 0.5;
           }
         }
+
+        this.hitEnemies.add(enemy);
+
+        if (this.comboShield) {
+          this.swordComboCount++;
+          this.swordComboWindow = 1.5;
+          if (this.swordComboCount >= 5) {
+            this.swordComboCount = 0;
+            this.invincible = Math.max(this.invincible, 0.4);
+            state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 20, '♛ WARD', '#111', 0.6, null, 18));
+          }
+        }
+
+        const hitColor = this.swordComboStep === 2 ? '#ff9100' : '#00e5ff';
+        for (let i = 0; i < 12; i++) {
+          const a = rand(0, Math.PI * 2);
+          state.particles.push(new Particle(
+            enemy.x, enemy.y,
+            Math.cos(a) * rand(3, 9), Math.sin(a) * rand(3, 9),
+            rand(2, 5), hitColor, rand(0.2, 0.5)
+          ));
+        }
+        state.particles.push(new ExpandingRing(enemy.x, enemy.y, hitColor));
       }
     }
+  }
+
+  applyMeleeDamage(enemy, op) {
+    const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
+    const ev = effectiveValue(this.value);
+    let dmg;
+    if (op.dmgScale) dmg = (ev * op.dmgScale) * totalDmgBuff;
+    else if (op.dmg) dmg = (op.dmg + ev * 0.3) * totalDmgBuff;
+    else dmg = (10 + ev * 0.5) * totalDmgBuff;
+
+    if (this.overflowActive) dmg *= 2;
+
+    if (this.hasRelic && this.hasRelic('momentum')) {
+      if (this.momentumEnemy === enemy && this.momentumTimer > 0) {
+        this.momentumStacks = Math.min(this.momentumStacks + 1, 5);
+      } else {
+        this.momentumStacks = 0;
+      }
+      this.momentumEnemy = enemy;
+      this.momentumTimer = 1.0;
+      if (this.momentumStacks > 0) dmg *= (1 + 0.1 * this.momentumStacks);
+    }
+
+    this.hitCounter++;
+    const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
+    if (carried) {
+      dmg *= 2.5;
+      state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 30, 'CARRIED!', '#b14cff', 0.6, null, 18));
+      this.relicVFX('#b14cff');
+      playMilestone();
+    }
+
+    state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 10, Math.floor(dmg).toString(), '#666', 0.5, null, 12));
+    enemy.takeDamage(dmg, this);
   }
 
   executeCounterStrike(enemy) {
