@@ -113,6 +113,31 @@ describe('Enemy HP ×3', () => {
   });
 });
 
+describe('Bomber enemy', () => {
+  beforeEach(() => {
+    state.kills = 0;
+    state.wave = 9;
+    state.player = { x: 300, y: 300, hp: 70, maxHp: 70, size: 40, takeDamage: () => {} };
+    state.enemies = [];
+    state.projectiles = [];
+    state.particles = [];
+    state.floatingTexts = [];
+  });
+
+  it('creates a bomber with bomb timer', () => {
+    const e = new Enemy(5, 100, 100, 'bomber');
+    expect(e.bombTimer).toBeDefined();
+  });
+
+  it('drops a bomb when timer expires', () => {
+    const e = new Enemy(5, 100, 100, 'bomber');
+    e.bombTimer = 0;
+    e.update(0.1);
+    const hasBomb = state.projectiles.some(p => p.constructor.name === 'BombProjectile');
+    expect(hasBomb).toBe(true);
+  });
+});
+
 describe('Dasher enemy', () => {
   beforeEach(() => {
     state.kills = 0;

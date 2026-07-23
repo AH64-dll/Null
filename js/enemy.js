@@ -1,6 +1,6 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, randInt, dist, clamp, rng } from './utils.js';
-import { Particle, DigitGlyph, FloatingText, AbsorbParticle } from './effects.js';
+import { Particle, DigitGlyph, FloatingText, AbsorbParticle, BombProjectile } from './effects.js';
 import { NUMBER_FONTS, ANOMALY_MODIFIERS, ENEMY_TYPES } from '../data/enemies.js';
 import { BARKS, SHAKE_MAP, LEDGER_FRAGMENTS } from '../data/lore.js';
 import { playHit, playKill } from './audio.js';
@@ -138,6 +138,11 @@ export class Enemy {
       this.dashWindup = 0;
       this.dashing = false;
       this.dashRange = 120;
+    } else if (this.type === 'bomber') {
+      this.hp = value * 3 + 8;
+      this.speed = 0.3 + Math.min(value * 0.01, 0.6);
+      this.size = 26 + Math.min(value * 0.5, 30);
+      this.bombTimer = rand(4, 6);
     } else if (this.type === 'explosive') {
       this.hp = value * 1.2 + 3;
       this.speed = 1.04 + Math.min(value * 0.0325, 2.34);
@@ -619,6 +624,17 @@ export class Enemy {
         }
       }
       this.angle += dt * 0.5;
+    } else if (this.type === 'bomber') {
+      this.bombTimer -= dt;
+      if (this.bombTimer <= 0) {
+        this.bombTimer = rand(4, 6);
+        state.projectiles.push(new BombProjectile(this.x, this.y, this.value));
+      }
+      if (d > 0) {
+        this.x += (dx / d) * this.speed;
+        this.y += (dy / d) * this.speed;
+      }
+      this.angle += dt * 0.3;
     } else if (this.type === 'elite') {
       if (this.surgeCharging) {
         this.surgeCharge -= dt;
@@ -821,6 +837,20 @@ export class Enemy {
         ctx.lineTo(Math.cos(a) * bgSize, Math.sin(a) * bgSize);
         ctx.stroke();
       }
+    } else if (this.type === 'bomber') {
+      if (this.bombTimer < 1.0) {
+        const bp = 1 - this.bombTimer / 1.0;
+        ctx.strokeStyle = `rgba(136,68,68,${0.1 + bp * 0.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 3 + bp * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      const bombPulse = Math.sin(Date.now() * 0.008) * 0.5 + 0.5;
+      ctx.fillStyle = `rgba(136,68,68,${0.05 + bombPulse * 0.08})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 2, 0, Math.PI * 2);
+      ctx.fill();
     } else if (this.type === 'explosive') {
       const fz = Math.sin(Date.now() * 0.01) * 0.5 + 0.5;
       ctx.strokeStyle = `rgba(200,40,40,${0.08 + fz * 0.25})`;
