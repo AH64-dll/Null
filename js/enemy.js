@@ -206,6 +206,7 @@ export class Enemy {
     this.angle = rand(0, Math.PI * 2);
     this.wobble = rand(0, 100);
     this.hitFlash = 0;
+    this.flashTimer = 0;
     this.dead = false;
     this.approachTimer = 0;
     this.displayNumber = this.generateDisplayNumber();
@@ -288,6 +289,7 @@ export class Enemy {
     }
     this.hp -= dmg;
     this.hitFlash = 0.3;
+    this.flashTimer = 0.1;
     state.hitstop = 0.03;
 
     if (this.origType === 'fraction' && this.hp <= this.maxHp * this.splitThreshold && this.hp > 0 && !this.fractionTriggered) {
@@ -506,6 +508,7 @@ export class Enemy {
   update(dt) {
     if (this.dead) return false;
     this.hitFlash = Math.max(0, this.hitFlash - dt);
+    if (this.flashTimer > 0) this.flashTimer -= dt;
     this.wobble += dt * 2;
     this.approachTimer += dt;
 
@@ -970,6 +973,15 @@ export class Enemy {
       ctx.beginPath();
       ctx.arc(0, 0, bgSize + 5 + surgePct * this.size * 2, 0, Math.PI * 2 * surgePct);
       ctx.stroke();
+    }
+
+    if (this.flashTimer > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = Math.min(this.flashTimer * 6, 0.8);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
 
     const hpW = this.size * 1.2;
