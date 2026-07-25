@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Player, CHARACTERS, isCharacterUnlocked } from '../player.js';
+import { Player } from '../player.js';
+import { CHARACTERS, isCharacterUnlocked } from '../../data/characters.js';
 import { state } from '../state.js';
 import { OperatorMissile, OperatorMagicMissile, OperatorShotgunPellet, BombProjectile } from '../effects.js';
 

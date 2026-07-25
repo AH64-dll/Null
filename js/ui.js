@@ -4,7 +4,7 @@ import { FloatingText } from './effects.js';
 import { RELICS, CHOICE_POOL, SPECIALIZATION_TREES } from '../data/relics.js';
 import { EPILOGUE_LINES, LEDGER_FRAGMENTS } from '../data/lore.js';
 import { OPERATORS } from '../data/operators.js';
-import { CHARACTERS, isCharacterUnlocked } from './player.js';
+import { CHARACTERS, isCharacterUnlocked } from '../data/characters.js';
 import { getHpMult } from './enemy.js';
 import { playMilestone } from './audio.js';
 import { state } from './state.js';
