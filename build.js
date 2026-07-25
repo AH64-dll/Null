@@ -18,6 +18,7 @@ const ORDER = [
   'js/hazards.js',
   'js/powerups.js',
   'js/enemy.js',
+  'js/enemy-projectile.js',
   'js/boss.js',
   'js/player.js',
   'js/wave.js',
