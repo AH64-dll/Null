@@ -489,6 +489,12 @@ export class Enemy {
         rng() < 0.5 ? 'hp' : 'value'
       ));
     }
+    if (rng() < 0.1) {
+      state.pickups.push(new Pickup(
+        this.x + rand(-10, 10), this.y + rand(-10, 10),
+        'medkit'
+      ));
+    }
     if (rng() < 0.05) {
       state.powerups.push(new Powerup(
         this.x + rand(-20, 20), this.y + rand(-20, 20),

@@ -22,8 +22,19 @@ export class Pickup {
     ctx.translate(this.x, bobY);
     ctx.font = '20px "Times New Roman", serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = this.type === 'hp' ? '#c44' : '#444';
-    ctx.fillText(this.type === 'hp' ? '+' : '∑', 0, 0);
+
+    if (this.type === 'medkit') {
+      const pulse = Math.sin(Date.now() * 0.005) * 0.2 + 0.8;
+      ctx.font = `${24 * pulse}px "Times New Roman", serif`;
+      ctx.shadowColor = '#00ff66';
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = '#00ff66';
+      ctx.fillText('⊕', 0, 0);
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.fillStyle = this.type === 'hp' ? '#c44' : '#444';
+      ctx.fillText(this.type === 'hp' ? '+' : '∑', 0, 0);
+    }
     const alpha = clamp(this.life / 2, 0, 1);
     ctx.globalAlpha = alpha;
     ctx.fillStyle = 'rgba(0,0,0,0.05)';

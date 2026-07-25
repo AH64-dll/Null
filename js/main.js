@@ -232,6 +232,15 @@ function update(dt) {
         }
         return false;
       }
+      if (p.type === 'medkit') {
+        const heal = state.player.maxHp * 0.3;
+        state.player.hp = Math.min(state.player.maxHp, state.player.hp + heal);
+        state.floatingTexts.push(new FloatingText(p.x, p.y - 20, `+${Math.floor(heal)} HP`, '#00ff66', 1.0, null, 18));
+        for (let i = 0; i < 10; i++) {
+          state.particles.push(new Particle(p.x, p.y, rand(-3, 3), rand(-3, 3), rand(2, 5), '#00ff66', rand(0.3, 0.6)));
+        }
+        return false;
+      }
       if (p.type === 'hp') {
         state.player.hp = Math.min(state.player.maxHp, state.player.hp + 30);
       } else {
