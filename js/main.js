@@ -600,6 +600,20 @@ document.getElementById('accessibility-toggle').addEventListener('change', () =>
   if (state) state.accessibilityMode = document.getElementById('accessibility-toggle').checked;
 });
 
+const cbSelect = document.getElementById('colorblind-mode');
+const savedCb = localStorage.getItem('nz_colorblind') || 'none';
+cbSelect.value = savedCb;
+cbSelect.addEventListener('change', () => {
+  localStorage.setItem('nz_colorblind', cbSelect.value);
+  applyColorblindFilter(cbSelect.value);
+});
+
+function applyColorblindFilter(mode) {
+  const canvas = document.getElementById('gameCanvas');
+  canvas.className = mode !== 'none' ? `colorblind-${mode}` : '';
+}
+applyColorblindFilter(savedCb);
+
 document.getElementById('choose-char-btn').addEventListener('click', () => {
   renderCharacterSelect();
   document.getElementById('start-screen').classList.add('hidden');

@@ -24,6 +24,9 @@ body {
   width: 1000px;
   height: 700px;
 }
+#gameCanvas.colorblind-protanopia { filter: url('#cb-protanopia'); }
+#gameCanvas.colorblind-deuteranopia { filter: url('#cb-deuteranopia'); }
+#gameCanvas.colorblind-tritanopia { filter: url('#cb-tritanopia'); }
 
 #ui-overlay {
   position: absolute;
