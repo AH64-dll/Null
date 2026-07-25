@@ -169,6 +169,24 @@ export class FloatingText {
     ctx.globalAlpha = alpha;
     ctx.translate(this.x, this.y);
     ctx.scale(this.scale, this.scale);
+
+    if (state && state.floatingTexts) {
+      let offsetX = 0;
+      for (const other of state.floatingTexts) {
+        if (other === this || !other.alive) continue;
+        const dx = this.x - other.x;
+        const dy = this.y - other.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = (this.size || 13) + (other.size || 13);
+        if (dist < minDist && dist > 0) {
+          offsetX += (dx / dist) * (minDist - dist) * 0.3;
+        }
+      }
+      if (offsetX !== 0) {
+        ctx.translate(offsetX, 0);
+      }
+    }
+
     ctx.font = `${this.isCrit ? 'bold ' : ''}${this.size}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.strokeStyle = '#000';
