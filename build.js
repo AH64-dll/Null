@@ -28,7 +28,13 @@ let output = '// NULL — The Number Zero (built deployment bundle)\n';
 output += '// All game logic in a single file for file:// protocol compatibility\n\n';
 
 for (const rel of ORDER) {
-  const code = readFileSync(join(__dirname, rel), 'utf-8');
+  let code = '';
+  try {
+    code = readFileSync(join(__dirname, rel), 'utf-8');
+  } catch (e) {
+    console.error(`Build failed: could not read ${rel}:`, e.message);
+    process.exit(1);
+  }
   const stripped = code
     .split('\n')
     .filter(l => !l.trim().startsWith('import ') && !l.trim().startsWith('export {'))
@@ -37,5 +43,10 @@ for (const rel of ORDER) {
   output += `// === ${rel} ===\n${stripped}\n\n`;
 }
 
-writeFileSync(join(__dirname, 'js', 'game.js'), output);
+try {
+  writeFileSync(join(__dirname, 'js', 'game.js'), output);
+} catch (e) {
+  console.error(`Build failed: could not write js/game.js:`, e.message);
+  process.exit(1);
+}
 console.log('Built js/game.js successfully');
