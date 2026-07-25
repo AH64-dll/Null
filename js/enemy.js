@@ -948,7 +948,7 @@ export class Enemy {
       const num = Math.max(1, Math.round(this.hp));
       const den = Math.max(1, Math.round(this.maxHp));
       ctx.fillStyle = 'rgba(60,60,60,0.7)';
-      ctx.font = '11px "Times New Roman", serif';
+      ctx.font = `${11 * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(`${num}/${den}`, 0, hpY - 3);
@@ -1021,26 +1021,26 @@ export class Enemy {
     ctx.fillRect(-hpW / 2, hpY, hpW * (this.hp / this.maxHp), hpH);
 
     const fontSize = Math.max(14, this.size * 0.5);
-    ctx.font = `${fontSize}px ${this.font}`;
+    ctx.font = `${fontSize * (state.textScale || 1)}px ${this.font}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = this.hitFlash > 0 ? '#c44' : '#333';
     ctx.fillText(this.displayNumber, 0, 1);
 
     ctx.fillStyle = '#999';
-    ctx.font = `${fontSize * 0.4}px "Times New Roman", serif`;
+    ctx.font = `${fontSize * 0.4 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textBaseline = 'top';
     ctx.fillText(`(${this.value})`, 0, this.size * 0.2);
 
     if (this.type === 'tank' && this.ledgerStacks > 0) {
       const dr = Math.min(this.ledgerStacks * 15, 60);
       ctx.fillStyle = '#555';
-      ctx.font = '10px "Times New Roman", serif';
+      ctx.font = `${10 * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.fillText(`−${dr}%`, 0, hpY - 3);
     }
     if (this.type === 'prime' && this.vulnerableTimer > 0) {
       ctx.fillStyle = '#a40';
-      ctx.font = '11px "Times New Roman", serif';
+      ctx.font = `${11 * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.fillText(`${this.comboRequired - this.comboCount} more`, 0, hpY - 3);
     }
@@ -1096,7 +1096,7 @@ export class EnemyProjectile {
     ctx.arc(this.x, this.y, Math.max(3, this.size * 0.6), 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#888';
-    ctx.font = '9px "Times New Roman", serif';
+    ctx.font = `${9 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
     ctx.fillText(this.value, this.x, this.y - this.size - 2);
   }

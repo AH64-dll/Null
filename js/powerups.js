@@ -20,12 +20,12 @@ export class Pickup {
     const bobY = Math.sin(this.bob) * 3;
     ctx.save();
     ctx.translate(this.x, bobY);
-    ctx.font = '20px "Times New Roman", serif';
+    ctx.font = `${20 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
 
     if (this.type === 'medkit') {
       const pulse = Math.sin(Date.now() * 0.005) * 0.2 + 0.8;
-      ctx.font = `${24 * pulse}px "Times New Roman", serif`;
+      ctx.font = `${24 * pulse * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.shadowColor = '#00ff66';
       ctx.shadowBlur = 16;
       ctx.fillStyle = '#00ff66';
@@ -65,7 +65,7 @@ export class LedgerFragmentPickup {
     ctx.save();
     ctx.translate(this.x, bobY);
     ctx.rotate(this.rot);
-    ctx.font = '16px "Times New Roman", serif';
+    ctx.font = `${16 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#8a7a5a';
     ctx.fillText('📄', 0, 0);
@@ -134,7 +134,7 @@ export class Clone {
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.fillRect(-hpW / 2, hpY, hpW * (this.hp / this.maxHp), hpH);
     const fontSize = Math.max(10, this.size * 0.4);
-    ctx.font = `${fontSize}px "Times New Roman", serif`;
+    ctx.font = `${fontSize * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.fillText('½', 0, 0);
@@ -161,7 +161,7 @@ export class Powerup {
     ctx.translate(this.x, bobY);
     const pulse = Math.sin(Date.now() * 0.005) * 0.15 + 0.85;
     ctx.globalAlpha = clamp(this.life / 2, 0, 1);
-    ctx.font = `${22 * pulse}px "Times New Roman", serif`;
+    ctx.font = `${22 * pulse * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const icons = { dmg: '×', speed: '→', shield: '⊡' };
     ctx.fillStyle = '#555';

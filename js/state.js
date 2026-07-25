@@ -46,5 +46,6 @@ export const state = {
   unlockedAchievements: null,
   accessibilityMode: false,
   restCount: 0,
-  takenChoices: new Set()
+  takenChoices: new Set(),
+  textScale: 1
 };

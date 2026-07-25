@@ -48,7 +48,7 @@ export class DigitGlyph {
     ctx.rotate(this.rotation);
     ctx.globalAlpha = alpha;
     ctx.fillStyle = this.color;
-    ctx.font = `bold ${this.size}px "Times New Roman", serif`;
+    ctx.font = `bold ${this.size * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(this.digit, 0, 0);
     ctx.restore();
@@ -187,7 +187,7 @@ export class FloatingText {
       }
     }
 
-    ctx.font = `${this.isCrit ? 'bold ' : ''}${this.size}px "Times New Roman", serif`;
+    ctx.font = `${this.isCrit ? 'bold ' : ''}${this.size * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.strokeStyle = '#000';
     ctx.lineWidth = 3;
@@ -227,7 +227,7 @@ export class MathSymbol {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.rotation);
     ctx.fillStyle = `rgba(0,0,0,${this.alpha})`;
-    ctx.font = `${this.size}px "Times New Roman", serif`;
+    ctx.font = `${this.size * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(this.symbol, 0, 0);
     ctx.restore();
@@ -455,7 +455,7 @@ export class BombProjectile {
     ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#622';
-    ctx.font = '8px "Times New Roman", serif';
+    ctx.font = `${8 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('💣', this.x, this.y);

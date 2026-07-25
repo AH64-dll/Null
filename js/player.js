@@ -1000,13 +1000,13 @@ export class Player {
 
     if (this.value > 0) {
       ctx.fillStyle = '#888';
-      ctx.font = `${Math.max(10, fontSize * 0.25)}px "Times New Roman", serif`;
+      ctx.font = `${Math.max(10, fontSize * 0.25) * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(`+${Math.floor(this.value)}`, 0, -this.size * 0.3);
     }
 
-    ctx.font = `bold ${fontSize}px "Times New Roman", "Georgia", serif`;
+    ctx.font = `bold ${fontSize * (state.textScale || 1)}px "Times New Roman", "Georgia", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -1036,7 +1036,7 @@ export class Player {
     if (stage >= 3) {
       const crownPulse = Math.sin(Date.now() * 0.005) * 2;
       ctx.fillStyle = '#555';
-      ctx.font = `${fontSize * 0.35}px "Times New Roman", serif`;
+      ctx.font = `${fontSize * 0.35 * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textBaseline = 'bottom';
       ctx.fillText('◊', 0, -this.size * 0.35 + crownPulse);
     }

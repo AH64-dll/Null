@@ -341,19 +341,19 @@ export class Boss {
     ctx.fillRect(-hpW / 2, hpY, hpW * (this.hp / this.maxHp), hpH);
 
     const fontSize = this.size * 0.5;
-    ctx.font = `bold ${fontSize}px ${this.font}`;
+    ctx.font = `bold ${fontSize * (state.textScale || 1)}px ${this.font}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = this.hitFlash > 0 ? '#c44' : '#111';
     ctx.fillText(this.displayNumber, 0, 2);
 
     ctx.fillStyle = '#555';
-    ctx.font = `${fontSize * 0.3}px "Times New Roman", serif`;
+    ctx.font = `${fontSize * 0.3 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textBaseline = 'top';
     ctx.fillText(this.identity.symbolLabel, 0, this.size * 0.35);
 
     if (bossWave === 25 && this.undefinedInvulnTimer <= 0) {
       ctx.fillStyle = '#888';
-      ctx.font = '11px "Times New Roman", serif';
+      ctx.font = `${11 * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textBaseline = 'bottom';
       ctx.fillText(`? = ${this.undefinedTarget}`, 0, -this.size - 22);
     }

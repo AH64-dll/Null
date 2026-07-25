@@ -367,7 +367,7 @@ function draw() {
 
     ctx.fillStyle = `rgba(0,0,0,${comboAlpha})`;
     const comboSize = 28 + Math.min(state.combo, 20);
-    ctx.font = `bold ${comboSize + comboPulse}px "Times New Roman", serif`;
+    ctx.font = `bold ${(comboSize + comboPulse) * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.fillText(`${state.combo}x COMBO`, 0, 0);
     ctx.shadowBlur = 0;
@@ -379,7 +379,7 @@ function draw() {
 
     if (state.combo >= 10 && state.comboTimer > 0.5) {
       ctx.fillStyle = `rgba(0,0,0,${comboAlpha * 0.3})`;
-      ctx.font = '10px "Times New Roman", serif';
+      ctx.font = `${10 * (state.textScale || 1)}px "Times New Roman", serif`;
       ctx.textBaseline = 'top';
       const labels = [];
       if (state.comboMilestones.has(10)) labels.push('✓ Carry');
@@ -397,7 +397,7 @@ function draw() {
       if (val >= entry.min) { flavor = entry.text; break; }
     }
     ctx.fillStyle = 'rgba(0,0,0,0.08)';
-    ctx.font = '13px "Times New Roman", serif';
+    ctx.font = `${13 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(flavor, W / 2, H / 2 + 80);
 
@@ -431,7 +431,7 @@ function draw() {
   for (let x = 50; x < W - 30; x += 60) {
     ctx.beginPath(); ctx.moveTo(x, H - 16); ctx.lineTo(x, H - 24); ctx.stroke();
     ctx.fillStyle = 'rgba(0,0,0,0.06)';
-    ctx.font = '8px "Times New Roman", serif';
+    ctx.font = `${8 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.fillText(String(Math.floor(x / 60)), x, H - 22);
   }
@@ -500,7 +500,7 @@ function gameLoop(time) {
       ctx.fillRect(0, 0, W, H);
       if (Math.sin(Date.now() * 0.005) > 0) {
         ctx.fillStyle = `rgba(0,0,0,${state.vignetteAlpha * 0.3})`;
-        ctx.font = '14px "Times New Roman", serif';
+        ctx.font = `${14 * (state.textScale || 1)}px "Times New Roman", serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
         ctx.fillText('⚠ LOW HP', W / 2, H - 40);
       }
@@ -611,6 +611,15 @@ document.getElementById('achievements-close-btn').addEventListener('click', () =
 
 document.getElementById('accessibility-toggle').addEventListener('change', () => {
   if (state) state.accessibilityMode = document.getElementById('accessibility-toggle').checked;
+});
+
+const tsSelect = document.getElementById('text-scale');
+const savedTs = localStorage.getItem('nz_textScale') || '1';
+tsSelect.value = savedTs;
+state.textScale = parseFloat(savedTs);
+tsSelect.addEventListener('change', () => {
+  state.textScale = parseFloat(tsSelect.value);
+  localStorage.setItem('nz_textScale', tsSelect.value);
 });
 
 const cbSelect = document.getElementById('colorblind-mode');
