@@ -125,6 +125,107 @@ function playPerfectDodge() { playTone(1200, 0.2, 'sine', 0.08); setTimeout(() =
 function playOperatorEq() { playTone(600, 0.08, 'sine', 0.05); setTimeout(() => playTone(900, 0.06, 'square', 0.03), 40); }
 function playCounter() { playTone(150, 0.25, 'sawtooth', 0.09); setTimeout(() => playTone(880, 0.15, 'square', 0.07), 50); }
 
+// ── Background music system ──
+const MUSIC = {
+  track1: null,
+  track2: null,
+  activeTrack: 0,
+  volume: 0.25,
+  crossfading: false,
+  crossfadeProgress: 0,
+  crossfadeFrom: 0,
+  crossfadeTo: 0,
+  crossfadeDur: 2.0,
+};
+
+function initMusic() {
+  if (MUSIC.track1) return;
+  MUSIC.track1 = new Audio('music/Vector Bloom.mp3');
+  MUSIC.track2 = new Audio('music/Vector Bloom(1).mp3');
+  MUSIC.track1.loop = true;
+  MUSIC.track2.loop = true;
+  MUSIC.track1.volume = 0;
+  MUSIC.track2.volume = 0;
+  MUSIC.track1.preload = 'auto';
+  MUSIC.track2.preload = 'auto';
+}
+
+function startMusic() {
+  initMusic();
+  MUSIC.activeTrack = 1;
+  MUSIC.track1.volume = MUSIC.volume;
+  MUSIC.track2.volume = 0;
+  MUSIC.track2.pause();
+  MUSIC.track2.currentTime = 0;
+  MUSIC.track1.currentTime = 0;
+  MUSIC.track1.play().catch(() => {});
+}
+
+function stopMusic() {
+  if (MUSIC.track1) { MUSIC.track1.pause(); MUSIC.track1.currentTime = 0; MUSIC.track1.volume = 0; }
+  if (MUSIC.track2) { MUSIC.track2.pause(); MUSIC.track2.currentTime = 0; MUSIC.track2.volume = 0; }
+  MUSIC.activeTrack = 0;
+  MUSIC.crossfading = false;
+}
+
+function updateMusic(dt, wave, bossActive) {
+  if (!MUSIC.track1) return;
+
+  // Determine desired track:
+  //   track 1 for waves 1-7, track 2 for waves 8+
+  //   boss fights: placeholder — keeps current track (swap in boss track later)
+  let desired;
+  if (bossActive) {
+    desired = MUSIC.activeTrack || 1;
+  } else {
+    desired = wave >= 8 ? 2 : 1;
+  }
+
+  // Begin crossfade if desired track differs
+  if (desired !== MUSIC.activeTrack && !MUSIC.crossfading && MUSIC.activeTrack !== 0) {
+    MUSIC.crossfading = true;
+    MUSIC.crossfadeProgress = 0;
+    MUSIC.crossfadeFrom = MUSIC.activeTrack;
+    MUSIC.crossfadeTo = desired;
+    MUSIC.crossfadeDur = 2.0;
+
+    const toEl = desired === 1 ? MUSIC.track1 : MUSIC.track2;
+    toEl.volume = 0;
+    toEl.currentTime = 0;
+    toEl.play().catch(() => {});
+  }
+
+  // Ramp volumes during crossfade
+  if (MUSIC.crossfading) {
+    MUSIC.crossfadeProgress += dt;
+    const t = Math.min(MUSIC.crossfadeProgress / MUSIC.crossfadeDur, 1);
+    const fromEl = MUSIC.crossfadeFrom === 1 ? MUSIC.track1 : MUSIC.track2;
+    const toEl = MUSIC.crossfadeTo === 1 ? MUSIC.track1 : MUSIC.track2;
+    fromEl.volume = MUSIC.volume * (1 - t);
+    toEl.volume = MUSIC.volume * t;
+    if (t >= 1) {
+      fromEl.pause();
+      fromEl.currentTime = 0;
+      fromEl.volume = 0;
+      MUSIC.activeTrack = MUSIC.crossfadeTo;
+      MUSIC.crossfading = false;
+    }
+  }
+  // Ensure the active track is playing at correct volume if not crossfading
+  else if (MUSIC.activeTrack !== 0) {
+    const activeEl = MUSIC.activeTrack === 1 ? MUSIC.track1 : MUSIC.track2;
+    if (activeEl.paused) activeEl.play().catch(() => {});
+  }
+}
+
+function setMusicVolume(v) {
+  MUSIC.volume = v;
+  if (!MUSIC.crossfading && MUSIC.activeTrack !== 0) {
+    const el = MUSIC.activeTrack === 1 ? MUSIC.track1 : MUSIC.track2;
+    if (el) el.volume = v;
+  }
+}
+
 
 
 // === data/lore.js ===
@@ -213,6 +314,9 @@ const ENEMY_TYPES = [
   { id: 'shooter',  class: 'standard', weight: 0.15, hpMult: 1.5, hpFlat: 3,   speedMin: 0.4, speedScale: 0.015, speedCap: 0.8, sizeBase: 22, sizeScale: 0.4,  sizeCap: 25,  dmgMult: 0.3, shootInterval: 2.0, preferredDistMin: 200, preferredDistRange: 100 },
   { id: 'splitter', class: 'standard', weight: 0.10, hpMult: 1.5, hpFlat: 2,   speedMin: 0.6, speedScale: 0.02, speedCap: 1.0, sizeBase: 28, sizeScale: 0.4,  sizeCap: 25,  dmgMult: 0.3 },
   { id: 'shield',   class: 'standard', weight: 0.10, hpMult: 3,   hpFlat: 8,   speedMin: 0.4, speedScale: 0.015, speedCap: 1.0, sizeBase: 28, sizeScale: 0.5,  sizeCap: 32,  dmgMult: 0.3, shieldHp: 40 },
+  { id: 'dasher',   class: 'standard', weight: 0.10, hpMult: 2,   hpFlat: 4,   speedMin: 0.8, speedScale: 0.025, speedCap: 1.4, sizeBase: 20, sizeScale: 0.4,  sizeCap: 24,  dmgMult: 0.35, dashCooldown: 3.5, dashRange: 120, dashWindup: 0.6 },
+  { id: 'bomber',   class: 'standard', weight: 0.08, hpMult: 3,   hpFlat: 8,   speedMin: 0.3, speedScale: 0.01, speedCap: 0.6, sizeBase: 26, sizeScale: 0.5,  sizeCap: 30,  dmgMult: 0.35, bombInterval: 5.0, bombFuse: 2.0, bombRadius: 60 },
+  { id: 'voidcaller',class: 'elite',   weight: 0.05, hpMult: 4,   hpFlat: 12,  speedMin: 0.5, speedScale: 0.015, speedCap: 0.9, sizeBase: 28, sizeScale: 0.5,  sizeCap: 32,  dmgMult: 0.4, voidInterval: 7.0, voidRadius: 50, voidDuration: 3.0 },
   { id: 'explosive',class: 'standard', weight: 0.05, hpMult: 1.2, hpFlat: 3,   speedMin: 0.8, speedScale: 0.025, speedCap: 1.8, sizeBase: 24, sizeScale: 0.4,  sizeCap: 26,  dmgMult: 0.4, explodeTimer: 2.5 },
   { id: 'elite',    class: 'elite',    weight: 0.05, hpMult: 6,   hpFlat: 25,  speedMin: 0.7, speedScale: 0.02, speedCap: 1.2, sizeBase: 36, sizeScale: 0.7,  sizeCap: 45,  dmgMult: 0.5, isElite: true }
 ];
@@ -220,7 +324,8 @@ const ENEMY_TYPES = [
 const ANOMALY_MODIFIERS = ['recursive', 'irrational', 'complex', 'primeTouched'];
 
 const ENEMY_UNLOCK_WAVE = {
-  fraction: 5, negative: 8, imaginary: 10, prime: 12, exponent: 15, infinity: 20
+  fraction: 5, negative: 8, imaginary: 10, prime: 12, exponent: 15, infinity: 20,
+  dasher: 6, bomber: 9, voidcaller: 14
 };
 
 
@@ -726,6 +831,58 @@ class BombProjectile {
   }
 }
 
+class BlackHoleZone {
+  constructor(x, y, value) {
+    this.x = x; this.y = y;
+    this.radius = 50;
+    this.alive = true;
+    this.life = 3.0;
+    this.pullStrength = 120;
+    this.damage = (3 + value * 1.2) * 2;
+  }
+  update(dt) {
+    this.life -= dt;
+    if (this.life <= 0) { this.alive = false; return; }
+    const player = state.player;
+    if (player) {
+      const dx = this.x - player.x;
+      const dy = this.y - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d < this.radius && d > 0) {
+        player.x += (dx / d) * this.pullStrength * dt;
+        player.y += (dy / d) * this.pullStrength * dt;
+      }
+      if (d < 15) {
+        player.takeDamage(this.damage * dt);
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(this.x + rand(-this.radius * 0.5, this.radius * 0.5), this.y + rand(-this.radius * 0.5, this.radius * 0.5), Math.cos(a) * rand(-1, 1), Math.sin(a) * rand(-1, 1), rand(2, 4), '#222', rand(0.3, 0.6)));
+    }
+  }
+  draw() {
+    const alpha = Math.min(1, this.life / 1.5);
+    const pulse = Math.sin(Date.now() * 0.01) * 0.3 + 0.7;
+    ctx.fillStyle = `rgba(10,10,10,${0.2 * alpha * pulse})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(40,40,40,${0.3 * alpha})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(40,40,40,${0.15 * alpha})`;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius * 0.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
 
 // === js/hazards.js ===
 
@@ -1004,8 +1161,19 @@ class Pickup {
     ctx.translate(this.x, bobY);
     ctx.font = '20px "Times New Roman", serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = this.type === 'hp' ? '#c44' : '#444';
-    ctx.fillText(this.type === 'hp' ? '+' : '∑', 0, 0);
+
+    if (this.type === 'medkit') {
+      const pulse = Math.sin(Date.now() * 0.005) * 0.2 + 0.8;
+      ctx.font = `${24 * pulse}px "Times New Roman", serif`;
+      ctx.shadowColor = '#00ff66';
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = '#00ff66';
+      ctx.fillText('⊕', 0, 0);
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.fillStyle = this.type === 'hp' ? '#c44' : '#444';
+      ctx.fillText(this.type === 'hp' ? '+' : '∑', 0, 0);
+    }
     const alpha = clamp(this.life / 2, 0, 1);
     ctx.globalAlpha = alpha;
     ctx.fillStyle = 'rgba(0,0,0,0.05)';
@@ -1177,9 +1345,12 @@ function pickEnemyType() {
   const wave = state ? state.wave : 0;
   const pool = ['normal', 'fast', 'tank', 'shooter', 'splitter'];
   if (wave >= 5) pool.push('fraction');
+  if (wave >= 6) pool.push('dasher');
   if (wave >= 8) pool.push('negative');
+  if (wave >= 9) pool.push('bomber');
   if (wave >= 10) pool.push('imaginary');
   if (wave >= 12) pool.push('prime');
+  if (wave >= 14) pool.push('voidcaller');
   if (wave >= 15) pool.push('exponent');
   if (wave >= 20) pool.push('infinity');
   const kills = state ? state.kills : 0;
@@ -1267,6 +1438,25 @@ class Enemy {
       this.maxShieldHp = this.shieldHp;
       this.speed = 0.52 + Math.min(value * 0.0195, 1.3);
       this.size = 28 + Math.min(value * 0.5, 32);
+    } else if (this.type === 'dasher') {
+      this.hp = value * 2 + 4;
+      this.speed = 0.8 + Math.min(value * 0.025, 1.4);
+      this.size = 20 + Math.min(value * 0.4, 24);
+      this.dashTimer = rand(3, 5);
+      this.dashWindup = 0;
+      this.dashing = false;
+      this.dashRange = 120;
+    } else if (this.type === 'bomber') {
+      this.hp = value * 3 + 8;
+      this.speed = 0.3 + Math.min(value * 0.01, 0.6);
+      this.size = 26 + Math.min(value * 0.5, 30);
+      this.bombTimer = rand(4, 6);
+    } else if (this.type === 'voidcaller') {
+      this.hp = value * 4 + 12;
+      this.speed = 0.5 + Math.min(value * 0.015, 0.9);
+      this.size = 28 + Math.min(value * 0.5, 32);
+      this.voidTimer = rand(6, 8);
+      this.isElite = true;
     } else if (this.type === 'explosive') {
       this.hp = value * 1.2 + 3;
       this.speed = 1.04 + Math.min(value * 0.0325, 2.34);
@@ -1604,6 +1794,12 @@ class Enemy {
         rng() < 0.5 ? 'hp' : 'value'
       ));
     }
+    if (rng() < 0.1) {
+      state.pickups.push(new Pickup(
+        this.x + rand(-10, 10), this.y + rand(-10, 10),
+        'medkit'
+      ));
+    }
     if (rng() < 0.05) {
       state.powerups.push(new Powerup(
         this.x + rand(-20, 20), this.y + rand(-20, 20),
@@ -1719,6 +1915,59 @@ class Enemy {
         this.y += (dy / d) * this.speed;
       }
       this.angle += dt * 0.2;
+    } else if (this.type === 'dasher') {
+      this.dashTimer -= dt;
+      if (this.dashWindup > 0) {
+        this.dashWindup -= dt;
+        if (this.dashWindup <= 0) {
+          this.dashing = true;
+          const pdx = player.x - this.x;
+          const pdy = player.y - this.y;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 0) {
+            this.x += (pdx / pd) * this.dashRange;
+            this.y += (pdy / pd) * this.dashRange;
+          }
+          for (let i = 0; i < 8; i++) {
+            state.particles.push(new Particle(this.x, this.y, rand(-6, 6), rand(-6, 6), rand(2, 4), '#666', rand(0.2, 0.4)));
+          }
+          this.dashing = false;
+        }
+      } else {
+        if (this.dashTimer <= 0) {
+          this.dashTimer = rand(3, 5);
+          this.dashWindup = 0.6;
+        }
+        if (d > 0) {
+          this.x += (dx / d) * this.speed;
+          this.y += (dy / d) * this.speed;
+        }
+      }
+      this.angle += dt * 0.5;
+    } else if (this.type === 'bomber') {
+      this.bombTimer -= dt;
+      if (this.bombTimer <= 0) {
+        this.bombTimer = rand(4, 6);
+        state.projectiles.push(new BombProjectile(this.x, this.y, this.value));
+      }
+      if (d > 0) {
+        this.x += (dx / d) * this.speed;
+        this.y += (dy / d) * this.speed;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'voidcaller') {
+      this.voidTimer -= dt;
+      if (this.voidTimer <= 0) {
+        this.voidTimer = rand(6, 8);
+        const targetX = player.x + rand(-100, 100);
+        const targetY = player.y + rand(-100, 100);
+        state.projectiles.push(new BlackHoleZone(clamp(targetX, 30, W - 30), clamp(targetY, 30, H - 30), this.value));
+      }
+      if (d > 0) {
+        this.x += (dx / d) * this.speed;
+        this.y += (dy / d) * this.speed;
+      }
+      this.angle += dt * 0.5;
     } else if (this.type === 'elite') {
       if (this.surgeCharging) {
         this.surgeCharge -= dt;
@@ -1921,6 +2170,20 @@ class Enemy {
         ctx.lineTo(Math.cos(a) * bgSize, Math.sin(a) * bgSize);
         ctx.stroke();
       }
+    } else if (this.type === 'bomber') {
+      if (this.bombTimer < 1.0) {
+        const bp = 1 - this.bombTimer / 1.0;
+        ctx.strokeStyle = `rgba(136,68,68,${0.1 + bp * 0.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 3 + bp * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      const bombPulse = Math.sin(Date.now() * 0.008) * 0.5 + 0.5;
+      ctx.fillStyle = `rgba(136,68,68,${0.05 + bombPulse * 0.08})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 2, 0, Math.PI * 2);
+      ctx.fill();
     } else if (this.type === 'explosive') {
       const fz = Math.sin(Date.now() * 0.01) * 0.5 + 0.5;
       ctx.strokeStyle = `rgba(200,40,40,${0.08 + fz * 0.25})`;
@@ -1928,6 +2191,29 @@ class Enemy {
       ctx.beginPath();
       ctx.arc(0, 0, bgSize + 4 + fz * 4, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (this.type === 'dasher') {
+      if (this.dashWindup > 0) {
+        const wp = 1 - this.dashWindup / 0.6;
+        ctx.strokeStyle = `rgba(100,100,100,${0.1 + wp * 0.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 3 + wp * 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (this.type === 'voidcaller') {
+      const vp = Math.sin(Date.now() * 0.005) * 0.5 + 0.5;
+      ctx.strokeStyle = `rgba(20,20,20,${0.06 + vp * 0.1})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(20,20,20,${0.04 + vp * 0.06})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize * 0.7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     } else if (this.type === 'elite') {
       const ep = Math.sin(Date.now() * 0.006) * 0.5 + 0.5;
       ctx.strokeStyle = `rgba(150,40,40,${0.06 + ep * 0.1})`;
@@ -2477,7 +2763,7 @@ class Player {
     this.charCfg = charCfg;
     this.maxHp = 70;
     this.hp = 70;
-    this.speed = 3.5;
+    this.speed = 2.0;
     this.size = 40;
     this.baseSize = 40;
     this.attackCooldown = 0;
@@ -2504,7 +2790,7 @@ class Player {
     this.contradictionNovaTimer = 0;
     this.operators = ['add'];
     this.activeOpIndex = 0;
-    this.overflowCharges = 0;
+    this.overflowCharges = 1;
     this.attackCooldownReduction = 0;
     this.parryWindow = 0;
     this.killCounter = 0;
@@ -2587,7 +2873,7 @@ class Player {
     }
 
     if (this.dashTimer > 0) {
-      const dashSpd = 12 + (this.dashRangeBonus || 0);
+      const dashSpd = 5 + (this.dashRangeBonus || 0);
       this.x += this.dashDir.x * dashSpd;
       this.y += this.dashDir.y * dashSpd;
       this.dashTimer -= dt;
@@ -2601,7 +2887,7 @@ class Player {
       }
       this.nearEnemyDuringDash = null;
 
-      if (this.hasRelic && (this.hasRelic('afterimage') || this.dashTrail)) {
+      if (this.hasRelic('afterimage') || this.dashTrail) {
         this.afterimageTick -= dt;
         if (this.afterimageTick <= 0) {
           this.afterimageTick = 0.06;
@@ -2670,7 +2956,7 @@ class Player {
     }
 
     if (this.infinityMeter < this.infinityMax) {
-      this.infinityMeter = Math.min(this.infinityMax, this.infinityMeter + dt * 0.5 + this.value * 0.005);
+      this.infinityMeter = Math.min(this.infinityMax, this.infinityMeter + dt * 0.4 + Math.min(this.value, 200) * 0.003);
     }
     if (this.infinityMeter >= this.infinityMax && !this.infinityCharged) {
       this.infinityCharged = true;
@@ -2698,8 +2984,8 @@ class Player {
 
     this.size = this.baseSize + Math.min(this.value * 0.3, 60);
     this.slashRadius = 60 + Math.min(this.value * 0.2, 40) + (this.reachBonus || 0);
-    this.speed = (3.5 - Math.min(this.value * 0.003, 1.0) + (this.specializationSpeedMod || 0)) * this.speedBuff;
-    this.speed = Math.max(2.5, this.speed);
+    this.speed = (2.0 - Math.min(this.value * 0.003, 1.0) + (this.specializationSpeedMod || 0)) * this.speedBuff;
+    this.speed = Math.max(1.5, this.speed);
 
     this.fontIndex = Math.floor(this.value / 10) % NUMBER_FONTS.length;
 
@@ -2731,26 +3017,7 @@ class Player {
       }
     }
 
-    if (this.hasRelic('proofByContradiction')) {
-      const timeSinceLastHit = state.gameTime - this.lastDamageTime;
-      if (timeSinceLastHit >= 8 && this.contradictionNovaTimer === 0) {
-        this.contradictionNovaTimer = 1;
-        for (const e of state.enemies) {
-          const d = Math.hypot(e.x - this.x, e.y - this.y);
-          if (d < 200) e.takeDamage(effectiveValue(this.value) * 0.1 + 5, this);
-        }
-        for (let i = 0; i < 30; i++) {
-          const a = (i / 30) * Math.PI * 2;
-          state.particles.push(new Particle(
-            this.x + Math.cos(a) * 30, this.y + Math.sin(a) * 30,
-            Math.cos(a) * 6, Math.sin(a) * 6,
-            rand(3, 6), '#999', rand(0.5, 1.0)
-          ));
-        }
-        state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, '∴ CONTRADICTION', '#777', 1.5, null, 16));
-        state.screenShake = 3;
-      }
-    }
+
   }
 
   shootGun(angle) {
@@ -2770,31 +3037,69 @@ class Player {
       }
     }
 
-    if (this.gunCooldown > 0) return false;
-    this.gunCooldown = 0.12 * (this.gunCdMult || 1);
-    this.attackDuration = 0; // Animation cancel sword recovery frame
+    return this.fireGun(angle);
+  }
 
-    const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-    const gunDmg = (8 + effectiveValue(this.value) * 0.25) * totalDmgBuff * (this.overflowActive ? 2 : 1);
+  fireGun(angle) {
+    if (this.attackCooldown > 0) return false;
+    const op = OPERATORS[this.operators[this.activeOpIndex]];
+    if (!op) return false;
 
-    const muzzleX = this.x + Math.cos(angle) * (this.size * 0.5);
-    const muzzleY = this.y + Math.sin(angle) * (this.size * 0.5);
+    const baseDmg = 1.05 * (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
+    const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
+    this.attackCooldown = Math.max(0.15, cd);
+    this.gunCooldown = this.attackCooldown;
+
+    if (op.gunType === 'burst') {
+      const count = 3;
+      for (let i = 0; i < count; i++) {
+        const spreadAngle = angle + (i - 1) * 0.13;
+        const dmg = baseDmg * 0.6;
+        this.fireBeam(spreadAngle, dmg);
+      }
+      playGun();
+      return true;
+    }
+    if (op.gunType === 'missile') {
+      const dmg = baseDmg * 1.5;
+      state.projectiles.push(new OperatorMissile(this.x, this.y, angle, dmg));
+      playGun();
+      return true;
+    }
+    if (op.gunType === 'shotgun') {
+      const count = 5;
+      for (let i = 0; i < count; i++) {
+        const spreadAngle = angle + (i - (count - 1) / 2) * 0.1;
+        const vx = Math.cos(spreadAngle) * 8;
+        const vy = Math.sin(spreadAngle) * 8;
+        state.projectiles.push(new OperatorShotgunPellet(this.x, this.y, vx, vy, baseDmg * 0.5));
+      }
+      playGun();
+      return true;
+    }
+    if (op.gunType === 'magic') {
+      const dmg = baseDmg * 1.2;
+      state.projectiles.push(new OperatorMagicMissile(this.x, this.y, angle, dmg));
+      playGun();
+      return true;
+    }
+
+    this.fireBeam(angle, baseDmg);
+    playGun();
+    return true;
+  }
+
+  fireBeam(angle, dmg) {
+    const muzzleLen = this.size * 0.3;
+    const muzzleX = this.x + Math.cos(angle) * muzzleLen;
+    const muzzleY = this.y + Math.sin(angle) * muzzleLen;
+
     for (let i = 0; i < 4; i++) {
       const a = angle + rand(-0.3, 0.3);
-      state.particles.push(new Particle(
-        muzzleX, muzzleY,
-        Math.cos(a) * rand(4, 8), Math.sin(a) * rand(4, 8),
-        rand(2, 5), '#00e5ff', rand(0.1, 0.3)
-      ));
+      state.particles.push(new Particle(muzzleX, muzzleY, Math.cos(a) * rand(4, 8), Math.sin(a) * rand(4, 8), rand(2, 5), '#00e5ff', rand(0.1, 0.3)));
     }
 
     const range = 500;
-    let hitTarget = null;
-    let hitDist = range;
-
-    const ricochet = this.hasRelic && this.hasRelic('ricochet');
-    const echoOp = (this.hasRelic && this.hasRelic('operatorEcho')) ? OPERATORS[this.operators[this.activeOpIndex]] : null;
-
     const hits = [];
     for (const enemy of state.enemies) {
       if (enemy.dead) continue;
@@ -2809,92 +3114,43 @@ class Player {
       }
     }
     hits.sort((a, b) => a.proj - b.proj);
-
-    let targets = hits.slice(0, (ricochet ? 2 : 1) + (this.gunPierce || 0)).map(h => h.enemy);
+    const ricochet = this.hasRelic('ricochet');
+    const targets = hits.slice(0, (ricochet ? 2 : 1) + (this.gunPierce || 0)).map(h => h.enemy);
     let beamEndX = muzzleX + Math.cos(angle) * range;
     let beamEndY = muzzleY + Math.sin(angle) * range;
 
-    if (targets.length === 0 && ricochet) {
-      let best = null, bestD = 150;
-      for (const enemy of state.enemies) {
-        if (enemy.dead) continue;
-        const d = Math.hypot(enemy.x - muzzleX, enemy.y - muzzleY);
-        if (d < bestD) { bestD = d; best = enemy; }
-      }
-      if (best) {
-        targets = [best];
-        beamEndX = best.x; beamEndY = best.y;
-        angle = Math.atan2(best.y - muzzleY, best.x - muzzleX);
-      }
-    } else if (targets.length > 0) {
+    if (targets.length > 0) {
       beamEndX = targets[targets.length - 1].x;
       beamEndY = targets[targets.length - 1].y;
     }
 
     state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', 3));
-    playGun();
 
     for (const target of targets) {
       this.hitCounter++;
-      const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
+      let finalDmg = dmg;
+      const carried = this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
       const isCrit = carried || rng() < 0.15;
-      const finalDmg = isCrit ? gunDmg * 2.0 : gunDmg;
+      if (isCrit) finalDmg *= 2.0;
 
-      state.floatingTexts.push(new FloatingText(
-        target.x, target.y - target.size - 10,
-        Math.floor(finalDmg).toString(),
-        isCrit ? (carried ? '#b14cff' : '#ffea00') : '#00e5ff',
-        0.5, null, isCrit ? 20 : 13, isCrit
-      ));
+      state.floatingTexts.push(new FloatingText(target.x, target.y - target.size - 10, Math.floor(finalDmg).toString(), isCrit ? (carried ? '#b14cff' : '#ffea00') : '#00e5ff', 0.5, null, isCrit ? 20 : 13, isCrit));
       if (carried) {
         state.floatingTexts.push(new FloatingText(target.x, target.y - target.size - 28, 'CARRIED!', '#b14cff', 0.7, null, 16));
         this.relicVFX('#b14cff');
         playMilestone();
       }
-
       target.takeDamage(finalDmg, this);
       state.combo++;
       state.comboTimer = 3.0;
-
       if (isCrit && this.critExplode && target.hp <= 0) {
         for (const e of state.enemies) {
           if (e === target || e.dead) continue;
-          if (Math.hypot(e.x - target.x, e.y - target.y) < 90) {
-            e.takeDamage(finalDmg * 0.5, this);
-          }
-        }
-        state.floatingTexts.push(new FloatingText(target.x, target.y - 30, '✸', '#ff5500', 0.6, null, 20));
-      }
-
-      if (echoOp) {
-        if (echoOp.symbol === '+' && echoOp.knockback) {
-          const kbAngle = Math.atan2(target.y - this.y, target.x - this.x);
-          target.x += Math.cos(kbAngle) * echoOp.knockback * 0.25;
-          target.y += Math.sin(kbAngle) * echoOp.knockback * 0.25;
-        } else if (echoOp.symbol === '−' && echoOp.pullForce) {
-          const pullAngle = Math.atan2(this.y - target.y, this.x - target.x);
-          target.x += Math.cos(pullAngle) * echoOp.pullForce * 0.025;
-          target.y += Math.sin(pullAngle) * echoOp.pullForce * 0.025;
-        } else if (echoOp.symbol === '÷' && target.hp <= 0) {
-          const splitVal = Math.max(1, Math.floor(target.value * 0.4));
-          const half = Math.max(1, Math.floor((echoOp.splitCount || 3) / 2));
-          for (let i = 0; i < half; i++) {
-            const frag = new Enemy(splitVal, target.x + rand(-25, 25), target.y + rand(-25, 25), target.origType || 'normal');
-            frag.size = Math.max(8, target.size * 0.45);
-            frag.hp = Math.max(2, Math.floor(target.maxHp * 0.25));
-            frag.maxHp = frag.hp;
-            state.enemies.push(frag);
-          }
+          if (Math.hypot(e.x - target.x, e.y - target.y) < 90) e.takeDamage(finalDmg * 0.5, this);
         }
       }
-
       for (let i = 0; i < 6; i++) {
         const a = angle + Math.PI + rand(-0.8, 0.8);
-        state.particles.push(new Particle(
-          beamEndX, beamEndY,
-          Math.cos(a) * rand(2, 6), Math.sin(a) * rand(2, 6),
-          rand(2, 4), '#00e5ff', rand(0.15, 0.4)
-        ));
+        state.particles.push(new Particle(beamEndX, beamEndY, Math.cos(a) * rand(2, 6), Math.sin(a) * rand(2, 6), rand(2, 4), '#00e5ff', rand(0.15, 0.4)));
       }
     }
 
@@ -2909,15 +3165,34 @@ class Player {
         }
         if (best) {
           extraHits.add(best);
-          const splitDmg = gunDmg * 0.6;
+          const splitDmg = dmg * 0.6;
           best.takeDamage(splitDmg, this);
-          state.floatingTexts.push(new FloatingText(best.x, best.y - best.size - 8, Math.floor(splitDmg).toString(), '#7c4dff', 0.5, null, 11));
           state.particles.push(new LaserTracer(t.x, t.y, best.x, best.y, 'rgba(124,77,255,0.7)', 2));
         }
       }
     }
 
-    return true;
+    if (this.hasRelic('operatorEcho')) {
+      const echoOp = OPERATORS[this.operators[this.activeOpIndex]];
+      if (echoOp) {
+        for (const target of targets) {
+          if (target.dead) continue;
+          if (echoOp.symbol === '×') {
+            target.takeDamage(dmg * 0.5, this);
+          } else if (echoOp.symbol === '−') {
+            const pullAngle = Math.atan2(this.y - target.y, this.x - target.x);
+            target.x += Math.cos(pullAngle) * 60;
+            target.y += Math.sin(pullAngle) * 60;
+          } else if (echoOp.symbol === '÷') {
+            target.takeDamage(dmg * 0.3, this);
+          } else if (echoOp.symbol === '+') {
+            const kbAngle = Math.atan2(target.y - this.y, target.x - this.x);
+            target.x += Math.cos(kbAngle) * 40;
+            target.y += Math.sin(kbAngle) * 40;
+          }
+        }
+      }
+    }
   }
 
   attackSword(angle) {
@@ -2963,6 +3238,7 @@ class Player {
     if (op.symbol === '=') {
       const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0003, 0.03);
       this.attackCooldown = Math.max(0.3, cd);
+      this.gunCooldown = this.attackCooldown;
       this.parryWindow = (op.parryWindowMs || 180) / 1000;
       state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '⚡', '#888', this.parryWindow, null, 18));
       playOperatorEq();
@@ -2971,6 +3247,7 @@ class Player {
 
     const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
     this.attackCooldown = Math.max(0.15, cd);
+    this.gunCooldown = this.attackCooldown;
     this.attackDuration = 0.2;
     this.attackAngle = angle;
     this.slashAngle = angle;
@@ -2997,19 +3274,21 @@ class Player {
     else if (op.symbol === '−') playOperatorSub();
     else if (op.symbol === '÷') playOperatorDiv();
 
-    this.checkSlashHit();
+    this.checkSlashHit(op);
     return true;
   }
 
-  checkSlashHit() {
+  checkSlashHit(op) {
     const cx = this.x + Math.cos(this.slashAngle) * this.size * 0.3;
     const cy = this.y + Math.sin(this.slashAngle) * this.size * 0.3;
-    const op = OPERATORS[this.operators[this.activeOpIndex]];
-    if (!op) return;
+    if (!op) {
+      op = OPERATORS[this.operators[this.activeOpIndex]];
+      if (!op) return;
+    }
     const arcRad = (op.arc || 90) * (Math.PI / 180) * 0.5;
     const effectiveRadius = this.slashRadius * (1 + (this.slashRadiusBonus || 0));
 
-    for (const enemy of state.enemies) {
+    for (const enemy of [...state.enemies]) {
       if (this.hitEnemies.has(enemy)) continue;
       const d = dist({ x: cx, y: cy }, enemy);
       if (d < effectiveRadius + enemy.size * 0.5) {
@@ -3019,89 +3298,95 @@ class Player {
         while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
         if (Math.abs(angleDiff) > arcRad) continue;
 
-        const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-        const ev = effectiveValue(this.value);
-        let dmg;
-        if (op.dmgScale) dmg = (ev * op.dmgScale) * totalDmgBuff;
-        else if (op.dmg) dmg = (op.dmg + ev * 0.3) * totalDmgBuff;
-        else dmg = (10 + ev * 0.5) * totalDmgBuff;
-
-        if (this.overflowActive) dmg *= 2;
-
-        // Momentum: chaining hits on the SAME enemy within the window stacks bonus dmg.
-        if (this.hasRelic && this.hasRelic('momentum')) {
-          if (this.momentumEnemy === enemy && this.momentumTimer > 0) {
-            this.momentumStacks = Math.min(this.momentumStacks + 1, 5);
-          } else {
-            this.momentumStacks = 0;
+        if (op.symbol === '×') {
+          this.applyMeleeDamage(enemy, op);
+          this.applyMeleeDamage(enemy, op);
+        } else if (op.symbol === '−') {
+          this.applyMeleeDamage(enemy, op);
+          if (!enemy.dead) {
+            const pullAngle = Math.atan2(this.y - enemy.y, this.x - enemy.x);
+            enemy.x += Math.cos(pullAngle) * 80;
+            enemy.y += Math.sin(pullAngle) * 80;
           }
-          this.momentumEnemy = enemy;
-          this.momentumTimer = 1.0;
-          if (this.momentumStacks > 0) dmg *= (1 + 0.1 * this.momentumStacks);
-        }
-
-        this.hitCounter++;
-        const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
-        if (carried) {
-          dmg *= 2.5;
-          state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 30, 'CARRIED!', '#b14cff', 0.6, null, 18));
-          this.relicVFX('#b14cff');
-          playMilestone();
-        }
-
-        state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 10, Math.floor(dmg).toString(), '#666', 0.5, null, 12));
-
-        if (enemy.takeDamage(dmg, this)) {
-          this.hitEnemies.add(enemy);
-
-          if (this.comboShield) {
-            this.swordComboCount++;
-            this.swordComboWindow = 1.5;
-            if (this.swordComboCount >= 5) {
-              this.swordComboCount = 0;
-              this.invincible = Math.max(this.invincible, 0.4);
-              state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 20, '♛ WARD', '#111', 0.6, null, 18));
-            }
-          }
-
-          const hitColor = this.swordComboStep === 2 ? '#ff9100' : '#00e5ff';
-          for (let i = 0; i < 12; i++) {
-            const a = rand(0, Math.PI * 2);
-            state.particles.push(new Particle(
-              enemy.x, enemy.y,
-              Math.cos(a) * rand(3, 9), Math.sin(a) * rand(3, 9),
-              rand(2, 5), hitColor, rand(0.2, 0.5)
-            ));
-          }
-          state.particles.push(new ExpandingRing(enemy.x, enemy.y, hitColor));
-
-          if (op.symbol === '÷' && enemy.hp <= 0) {
-            const splitVal = Math.max(1, Math.floor(enemy.value * 0.4));
-            for (let i = 0; i < (op.splitCount || 3); i++) {
-              const frag = new Enemy(splitVal, enemy.x + rand(-25, 25), enemy.y + rand(-25, 25), enemy.origType || 'normal');
-              frag.size = Math.max(8, enemy.size * 0.45);
-              frag.hp = Math.max(2, Math.floor(enemy.maxHp * 0.25));
+        } else if (op.symbol === '÷') {
+          this.applyMeleeDamage(enemy, op);
+          if (enemy.hp <= 0 && op.splitCount) {
+            for (let i = 0; i < op.splitCount; i++) {
+              const frag = new Enemy(Math.max(1, Math.floor(enemy.value / op.splitCount)), enemy.x + rand(-15, 15), enemy.y + rand(-15, 15), enemy.origType || 'normal');
+              frag.size = Math.max(8, enemy.size * 0.4);
+              frag.hp = Math.max(2, Math.floor(enemy.maxHp * 0.2));
               frag.maxHp = frag.hp;
               state.enemies.push(frag);
             }
-            state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 20, '÷ ÷ ÷', '#555', 0.6, null, 14));
           }
-
-          if (op.symbol === '−') {
-            const pullForce = op.pullForce || 150;
-            const pullAngle = Math.atan2(this.y - enemy.y, this.x - enemy.x);
-            enemy.x += Math.cos(pullAngle) * pullForce * 0.05;
-            enemy.y += Math.sin(pullAngle) * pullForce * 0.05;
-          }
-
-          if (op.knockback) {
+        } else {
+          this.applyMeleeDamage(enemy, op);
+          if (!enemy.dead && op.knockback) {
             const kbAngle = Math.atan2(enemy.y - this.y, enemy.x - this.x);
             enemy.x += Math.cos(kbAngle) * op.knockback * 0.5;
             enemy.y += Math.sin(kbAngle) * op.knockback * 0.5;
           }
         }
+
+        this.hitEnemies.add(enemy);
+
+        if (this.comboShield) {
+          this.swordComboCount++;
+          this.swordComboWindow = 1.5;
+          if (this.swordComboCount >= 5) {
+            this.swordComboCount = 0;
+            this.invincible = Math.max(this.invincible, 0.4);
+            state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 20, '♛ WARD', '#111', 0.6, null, 18));
+          }
+        }
+
+        const hitColor = this.swordComboStep === 2 ? '#ff9100' : '#00e5ff';
+        for (let i = 0; i < 12; i++) {
+          const a = rand(0, Math.PI * 2);
+          state.particles.push(new Particle(
+            enemy.x, enemy.y,
+            Math.cos(a) * rand(3, 9), Math.sin(a) * rand(3, 9),
+            rand(2, 5), hitColor, rand(0.2, 0.5)
+          ));
+        }
+        state.particles.push(new ExpandingRing(enemy.x, enemy.y, hitColor));
       }
     }
+  }
+
+  applyMeleeDamage(enemy, op) {
+    const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
+    const ev = effectiveValue(this.value);
+    let dmg;
+    if (op.dmgScale) dmg = (ev * op.dmgScale) * totalDmgBuff;
+    else if (op.dmg) dmg = (op.dmg + ev * 0.3) * totalDmgBuff;
+    else dmg = (10 + ev * 0.5) * totalDmgBuff;
+
+    if (this.overflowActive) dmg *= 2;
+
+    if (this.hasRelic('momentum')) {
+      if (this.momentumEnemy === enemy && this.momentumTimer > 0) {
+        this.momentumStacks = Math.min(this.momentumStacks + 1, 5);
+      } else {
+        this.momentumStacks = 0;
+      }
+      this.momentumEnemy = enemy;
+      this.momentumTimer = 1.0;
+      if (this.momentumStacks > 0) dmg *= (1 + 0.1 * this.momentumStacks);
+    }
+
+    this.hitCounter++;
+    const carried = this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
+    if (carried) {
+      dmg *= 2.5;
+      state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 30, 'CARRIED!', '#b14cff', 0.6, null, 18));
+      this.relicVFX('#b14cff');
+      playMilestone();
+    }
+
+    dmg *= 0.7;
+    state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 10, Math.floor(dmg).toString(), '#666', 0.5, null, 12));
+    enemy.takeDamage(dmg, this);
   }
 
   executeCounterStrike(enemy) {
@@ -3113,7 +3398,7 @@ class Player {
     this.y = clamp(enemy.y - Math.sin(angle) * 35, this.size, H - this.size);
 
     const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-    const counterDmg = (45 + effectiveValue(this.value) * 3.5) * totalDmgBuff * 2.5;
+    const counterDmg = (45 + effectiveValue(this.value) * 3.5) * totalDmgBuff * 2.5 * 0.7;
 
     state.particles.push(new LaserTracer(this.x - 120, this.y - 120, this.x + 120, this.y + 120, '#ffd700', 8));
     state.particles.push(new LaserTracer(this.x - 120, this.y + 120, this.x + 120, this.y - 120, '#ffd700', 8));
@@ -3141,7 +3426,7 @@ class Player {
   dash() {
     if (this.dashCooldown > 0 || this.dashTimer > 0) return;
     this.dashCooldown = 1.2;
-    this.dashTimer = 0.18;
+    this.dashTimer = 0.115;
 
     const keys = window.keys || {};
     let dx = 0, dy = 0;
@@ -3159,7 +3444,7 @@ class Player {
     this.dashDir = { x: Math.cos(angle), y: Math.sin(angle) };
     playDash();
     this.dashing = true;
-    this.invincible = 0.35;
+    this.invincible = this.dashIframe ? 0.25 : 0.1;
 
     let closeEnemy = null;
     for (const enemy of state.enemies) {
@@ -3201,7 +3486,7 @@ class Player {
   perfectDash(enemy) {
     if (!enemy || enemy.dead) return;
     this.perfectDashCooldowns.set(enemy, 2.0);
-    const dmg = (24 + effectiveValue(this.value) * 0.9) * this.dmgBuff;
+    const dmg = (24 + effectiveValue(this.value) * 0.9) * this.dmgBuff * 0.7;
     enemy.takeDamage(dmg, this);
     this.nearEnemyDuringDash = null;
     this.dashCooldown = 0;
@@ -3228,6 +3513,7 @@ class Player {
   }
 
   swapOperator() {
+    if (this.operators.length === 0) return;
     this.activeOpIndex = (this.activeOpIndex + 1) % this.operators.length;
     const op = OPERATORS[this.operators[this.activeOpIndex]];
     if (op) {
@@ -3250,7 +3536,7 @@ class Player {
       this.infinityMeter = 0;
       for (const e of state.enemies) {
         const d = Math.hypot(e.x - this.x, e.y - this.y);
-        if (d < 300) e.takeDamage(50 + this.value * 2, this);
+        if (d < 200) e.takeDamage((30 + Math.min(this.value, 200) * 0.8) * 0.7, this);
       }
       state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '∞ INFINITY BURST', '#7c4dff', 1.5, null, 36));
       state.screenShake = 8;
@@ -3301,12 +3587,7 @@ class Player {
       return;
     }
 
-    if (this.hasRelic('roundingError') && rng() < 0.05) {
-      state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '≈ MISS', '#999', 0.5, null, 14));
-      return;
-    }
-
-    if (this.hasRelic && this.hasRelic('contradictionResolved') && this.contradictionArmed && dmg > 0) {
+    if (this.hasRelic('contradictionResolved') && this.contradictionArmed && dmg > 0) {
       this.contradictionArmed = false;
       this.noDamageTimer = 0;
       const novaDmg = 0.2 * this.maxHp;
@@ -3370,7 +3651,7 @@ class Player {
       ));
     }
     if (this.hp <= 0) {
-      if (this.hasRelic && this.hasRelic('offByOne') && this.offByOneAvailable) {
+      if (this.hasRelic('offByOne') && this.offByOneAvailable) {
         this.hp = 1;
         this.offByOneAvailable = false;
         this.relicVFX('#00e5ff');
@@ -3765,6 +4046,28 @@ function updateHUD() {
   }
 
   updateRelicTray();
+  updateCooldownRadials(p);
+}
+
+function updateCooldownRadials(p) {
+  const cards = document.querySelectorAll('.skill-card');
+  if (!cards.length) return;
+  const cooldowns = [
+    { key: 'gun', pct: p.gunCooldown > 0 ? (1 - p.gunCooldown / 0.5) * 100 : 100 },
+    { key: 'dodge', pct: p.dashCooldown > 0 ? (1 - p.dashCooldown / 1.2) * 100 : 100 },
+    { key: 'overflow', pct: p.overflowActive ? (1 - p.overflowTimer / 4) * 100 : 100 },
+    { key: 'infinity', pct: p.infinityCharged ? 100 : p.infinityMeter },
+  ];
+  cooldowns.forEach((c, i) => {
+    const overlay = cards[i]?.querySelector('.cooldown-overlay');
+    if (!overlay) return;
+    if (c.pct >= 99.5) {
+      overlay.className = 'cooldown-overlay ready';
+    } else {
+      overlay.className = 'cooldown-overlay';
+      overlay.style.background = `conic-gradient(rgba(0,0,0,0.15) ${c.pct}%, transparent ${c.pct}%)`;
+    }
+  });
 }
 
 function updateRelicTray() {
@@ -4288,6 +4591,8 @@ function initGame() {
 function update(dt) {
   state.gameTime += dt;
 
+  updateMusic(dt, state.wave, state.bossActive);
+
   if (state.comboTimer > 0) {
     state.comboTimer -= dt;
     if (state.comboTimer <= 0) {
@@ -4394,6 +4699,15 @@ function update(dt) {
         }
         return false;
       }
+      if (p.type === 'medkit') {
+        const heal = state.player.maxHp * 0.3;
+        state.player.hp = Math.min(state.player.maxHp, state.player.hp + heal);
+        state.floatingTexts.push(new FloatingText(p.x, p.y - 20, `+${Math.floor(heal)} HP`, '#00ff66', 1.0, null, 18));
+        for (let i = 0; i < 10; i++) {
+          state.particles.push(new Particle(p.x, p.y, rand(-3, 3), rand(-3, 3), rand(2, 5), '#00ff66', rand(0.3, 0.6)));
+        }
+        return false;
+      }
       if (p.type === 'hp') {
         state.player.hp = Math.min(state.player.maxHp, state.player.hp + 30);
       } else {
@@ -4475,6 +4789,7 @@ function update(dt) {
   checkAchievements();
 
   if (state.gameOver) {
+    stopMusic();
     showEpilogue();
     return;
   }
@@ -4757,6 +5072,7 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
 
 document.getElementById('start-btn').addEventListener('click', () => {
   initAudio();
+  initMusic();
   document.getElementById('start-screen').classList.add('hidden');
   if (state.gameMode === 'daily') {
     const today = new Date().toISOString().slice(0, 10);
@@ -4768,6 +5084,7 @@ document.getElementById('start-btn').addEventListener('click', () => {
   }
   initGame();
   state.gameRunning = true;
+  startMusic();
 });
 
 document.getElementById('achievements-btn').addEventListener('click', () => {
@@ -4808,11 +5125,14 @@ document.getElementById('codex-close-btn').addEventListener('click', () => {
 });
 
 document.getElementById('restart-btn').addEventListener('click', () => {
+  stopMusic();
   initAudio();
+  initMusic();
   document.getElementById('game-over').classList.add('hidden');
   initGame();
   state.gameRunning = true;
   state.gameOver = false;
+  startMusic();
 });
 
 document.addEventListener('show-choice', () => {

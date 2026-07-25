@@ -183,6 +183,28 @@ export function updateHUD() {
   }
 
   updateRelicTray();
+  updateCooldownRadials(p);
+}
+
+function updateCooldownRadials(p) {
+  const cooldowns = {
+    gun: p.gunCooldown > 0 ? (1 - p.gunCooldown / 0.5) * 100 : 100,
+    dodge: p.dashCooldown > 0 ? (1 - p.dashCooldown / 1.2) * 100 : 100,
+    overflow: p.overflowActive ? (1 - p.overflowTimer / 4) * 100 : 100,
+    infinity: p.infinityCharged ? 100 : p.infinityMeter,
+  };
+  for (const [id, pct] of Object.entries(cooldowns)) {
+    const card = document.getElementById(`skill-${id}`);
+    if (!card) continue;
+    const overlay = card.querySelector('.cooldown-overlay');
+    if (!overlay) continue;
+    if (pct >= 99.5) {
+      overlay.className = 'cooldown-overlay ready';
+    } else {
+      overlay.className = 'cooldown-overlay';
+      overlay.style.background = `conic-gradient(rgba(0,0,0,0.15) ${pct}%, transparent ${pct}%)`;
+    }
+  }
 }
 
 export function updateRelicTray() {
