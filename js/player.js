@@ -94,6 +94,7 @@ export class Player {
     this.lastWaveSeen = state.wave || 0;
     this.afterimageTick = 0;
     this.dashTrail = false;
+    this.trail = [];
     this.lifestealPct = 0;
     this.gunSplit = false;
     this.gunPierce = 0;
@@ -160,6 +161,9 @@ export class Player {
           rand(-0.5, 0.5), rand(-0.5, 0.5),
           rand(4, 10), 'rgba(0,229,255,0.2)', rand(0.2, 0.4)
         ));
+      }
+      if (Math.random() < 0.4) {
+        this.trail.push({ x: this.x, y: this.y, life: 0.3, size: this.size });
       }
       this.nearEnemyDuringDash = null;
 
@@ -293,6 +297,11 @@ export class Player {
       }
     }
 
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      this.trail[i].life -= dt;
+      if (this.trail[i].life <= 0) this.trail.splice(i, 1);
+    }
+    if (this.trail.length > 20) this.trail.splice(0, this.trail.length - 20);
 
   }
 
@@ -945,6 +954,17 @@ export class Player {
 
   draw() {
     ctx.save();
+    for (const t of this.trail) {
+      const alpha = t.life / 0.3 * 0.3;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(t.x - this.x, t.y - this.y);
+      ctx.fillStyle = '#999';
+      ctx.beginPath();
+      ctx.arc(0, 0, t.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.translate(this.x, this.y);
 
     const stage = this.value < 10 ? 0 : this.value < 50 ? 1 : this.value < 200 ? 2 : 3;
