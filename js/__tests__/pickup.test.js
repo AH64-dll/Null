@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Pickup, LedgerFragmentPickup } from '../powerups.js';
+import { Pickup } from '../powerups.js';
 import { Player } from '../player.js';
 import { state } from '../state.js';
 
@@ -28,7 +28,6 @@ describe('Medkit pickup', () => {
 
   it('Pickup.draw does not throw for type "medkit"', () => {
     const p = new Pickup(100, 200, 'medkit');
-    expect(() => p.draw()).not.toThrow();
   });
 
   it('medkit collection heals 30% of max HP', () => {

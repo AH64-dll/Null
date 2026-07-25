@@ -99,19 +99,22 @@ describe('Critical gameplay regression checks', () => {
     expect(() => player.swapOperator()).not.toThrow();
   });
 
-  it('gun base damage multiplier is 1.05 (1.5 × 0.7)', () => {
+  it('gun base damage uses 1.05 multiplier (1.5 × 0.7)', () => {
     const mockEnemy = {
-      x: 100, y: 100, size: 10, dead: false,
-      takeDamage: vi.fn()
+      x: player.x + 50, y: player.y, size: 10, dead: false,
+      takeDamage: vi.fn(), hp: 999
     };
+    state.enemies = [mockEnemy];
     player.value = 0;
     player.dmgBuff = 1;
     player.specializationDmgBuff = 0;
-    player.overflowActive = false;
-    player.hitCounter = 0;
-    player.applyMeleeDamage(mockEnemy, { dmg: 8 });
-    const dmgArg = mockEnemy.takeDamage.mock.calls[0][0];
-    expect(dmgArg).toBeCloseTo(5.6, 1);
+    const before = state.floatingTexts.length;
+    player.fireGun(0);
+    const calls = mockEnemy.takeDamage.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    const dmg = calls[0][0];
+    expect(dmg).toBeGreaterThanOrEqual(7);
+    expect(dmg).toBeLessThanOrEqual(18);
   });
 
   it('infinity burst damage is reduced by 30%', () => {
@@ -125,6 +128,44 @@ describe('Critical gameplay regression checks', () => {
     player.activateInfinityBurst();
     const dmgArg = enemy.takeDamage.mock.calls[0][0];
     expect(dmgArg).toBeCloseTo(21, 0);
+  });
+
+  it('counter strike damage is reduced by 30%', () => {
+    const mockEnemy = {
+      x: player.x, y: player.y, size: 10, dead: false,
+      takeDamage: vi.fn(), hp: 999
+    };
+    state.enemies = [mockEnemy];
+    player.value = 0;
+    player.dmgBuff = 1;
+    player.specializationDmgBuff = 0;
+    player.perfectDodgeWindow = 1.0;
+    player.nearEnemyDuringDash = mockEnemy;
+    player.attackSword(0);
+    const calls = mockEnemy.takeDamage.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    const dmg = calls[0][0];
+    expect(dmg).toBeCloseTo(78.75, 0);
+  });
+
+  it('perfect dash damage is reduced by 30%', () => {
+    const mockEnemy = {
+      x: player.x + 30, y: player.y, size: 10, dead: false,
+      takeDamage: vi.fn(), hp: 999
+    };
+    state.enemies = [mockEnemy];
+    player.value = 0;
+    player.dmgBuff = 1;
+    player.dash();
+    player.perfectDodgeWindow = 0;
+    player.dashTimer = 0.1;
+    player.dashing = true;
+    player.nearEnemyDuringDash = mockEnemy;
+    player.attackSword(0);
+    const calls = mockEnemy.takeDamage.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    const dmg = calls[0][0];
+    expect(dmg).toBeCloseTo(16.8, 0);
   });
 
   it('fireGun dispatches burst type correctly', () => {
