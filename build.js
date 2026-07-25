@@ -13,6 +13,7 @@ const ORDER = [
   'data/enemies.js',
   'data/operators.js',
   'data/relics.js',
+  'data/keys.js',
   'js/effects.js',
   'js/hazards.js',
   'js/powerups.js',

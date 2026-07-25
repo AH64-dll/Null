@@ -10,8 +10,16 @@ import { updateHUD, showChoiceScreen, hideChoiceScreen, showSpecializationChoice
 import { initHazards, updateHazards, drawHazards } from './hazards.js';
 import { REST_FLAVOR, LEDGER_FRAGMENTS } from '../data/lore.js';
 import { Camera } from './camera.js';
+import { DEFAULT_KEYS, KEY_LABELS } from '../data/keys.js';
 
 window.keys = {};
+let keyBindings = JSON.parse(localStorage.getItem('nz_keys'));
+if (!keyBindings) {
+  keyBindings = {};
+  for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
+    keyBindings[action] = [...keys];
+  }
+}
 let mouseX = 0, mouseY = 0;
 window.mouseX = mouseX;
 window.mouseY = mouseY;
@@ -502,23 +510,31 @@ function gameLoop(time) {
   requestAnimationFrame(gameLoop);
 }
 
+function findActionForKey(key) {
+  for (const [action, keys] of Object.entries(keyBindings)) {
+    if (keys.includes(key)) return action;
+  }
+  return null;
+}
+
+function handleAction(action) {
+  if (!state.player || !state.gameRunning || state.gameOver) return;
+  switch (action) {
+    case 'dash': state.player.dash(); break;
+    case 'swapOperator': state.player.swapOperator(); break;
+    case 'overflow': state.player.activateOverflow(); break;
+    case 'infinityBurst': state.player.activateInfinityBurst(); break;
+  }
+}
+
 document.addEventListener('keydown', e => {
   window.keys[e.key.toLowerCase()] = true;
   const p = state.player;
   if (!p || !state.gameRunning || state.gameOver) return;
-  if (e.key === ' ') {
+  const action = findActionForKey(e.key.toLowerCase());
+  if (action) {
     e.preventDefault();
-    p.dash();
-  }
-  if (e.key === 'q' || e.key === 'Q') {
-    p.swapOperator();
-  }
-  if (e.key === 'Shift') {
-    e.preventDefault();
-    p.activateOverflow();
-  }
-  if (e.key === 'e' || e.key === 'E') {
-    p.activateInfinityBurst();
+    handleAction(action);
   }
 });
 
@@ -544,12 +560,9 @@ document.getElementById('gameCanvas').addEventListener('mousedown', e => {
   const mx = e.clientX - rect.left;
   const my = e.clientY - rect.top;
   const angle = Math.atan2(my - state.player.y, mx - state.player.x);
-
-  if (e.button === 0) {
-    state.player.shootGun(angle);
-  } else if (e.button === 2) {
-    state.player.attackSword(angle);
-  }
+  const btnKey = 'mouse' + (e.button + 1);
+  if (keyBindings.gun && keyBindings.gun.includes(btnKey)) { state.player.shootGun(angle); }
+  if (keyBindings.sword && keyBindings.sword.includes(btnKey)) { state.player.attackSword(angle); }
 });
 
 document.querySelectorAll('.mode-btn').forEach(btn => {
@@ -613,6 +626,66 @@ function applyColorblindFilter(mode) {
   canvas.className = mode !== 'none' ? `colorblind-${mode}` : '';
 }
 applyColorblindFilter(savedCb);
+
+function buildKeyBindingsUI() {
+  const list = document.getElementById('key-bindings-list');
+  list.innerHTML = '';
+  for (const [action, keys] of Object.entries(keyBindings)) {
+    const label = KEY_LABELS[action] || action;
+    const row = document.createElement('div');
+    row.className = 'key-binding-row';
+    row.innerHTML = `<span>${label}</span>`;
+    const keysContainer = document.createElement('div');
+    keysContainer.className = 'key-binding-keys';
+    keys.forEach((key, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'key-binding-btn';
+      btn.textContent = key;
+      btn.dataset.action = action;
+      btn.dataset.idx = idx;
+      btn.addEventListener('click', startKeyCapture);
+      keysContainer.appendChild(btn);
+    });
+    row.appendChild(keysContainer);
+    list.appendChild(row);
+  }
+}
+
+function startKeyCapture(e) {
+  const btn = e.target;
+  const action = btn.dataset.action;
+  const idx = parseInt(btn.dataset.idx);
+  btn.textContent = 'Press a key...';
+  btn.classList.add('capturing');
+
+  const handler = (ev) => {
+    ev.preventDefault();
+    const key = ev.key ? ev.key.toLowerCase() : '';
+    btn.textContent = key || 'mouse' + ev.button;
+    btn.classList.remove('capturing');
+    keyBindings[action][idx] = key;
+    localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+    document.removeEventListener('keydown', handler);
+    document.removeEventListener('mousedown', handler);
+  };
+  document.addEventListener('keydown', handler);
+  document.addEventListener('mousedown', handler);
+}
+
+document.getElementById('show-key-bindings').addEventListener('click', () => {
+  const panel = document.getElementById('key-bindings-panel');
+  panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+  buildKeyBindingsUI();
+});
+
+document.getElementById('reset-keys-btn').addEventListener('click', () => {
+  keyBindings = {};
+  for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
+    keyBindings[action] = [...keys];
+  }
+  localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+  buildKeyBindingsUI();
+});
 
 document.getElementById('choose-char-btn').addEventListener('click', () => {
   renderCharacterSelect();

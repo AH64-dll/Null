@@ -866,6 +866,49 @@ body {
   font-style: italic;
 }
 
+.key-binding-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 14px;
+}
+.key-binding-keys { display: flex; gap: 4px; }
+.key-binding-btn {
+  min-width: 60px;
+  padding: 4px 8px;
+  border: 1px solid #333;
+  background: #fff;
+  cursor: pointer;
+  font-family: 'Times New Roman', serif;
+  font-size: 13px;
+}
+.key-binding-btn.capturing {
+  background: #ffd700;
+  border-color: #000;
+}
+#key-bindings-panel {
+  border: 1px solid #999;
+  padding: 12px;
+  margin: 8px 0;
+  max-height: 300px;
+  overflow-y: auto;
+}
+#key-bindings-panel h3 { margin: 0 0 8px 0; font-size: 16px; }
+#reset-keys-btn { font-size: 12px; margin-left: 8px; }
+#show-key-bindings {
+  font-family: 'Times New Roman', serif;
+  font-size: 12px;
+  padding: 4px 16px;
+  background: transparent;
+  color: #888;
+  border: 1px solid #ccc;
+  cursor: pointer;
+  margin: 4px auto;
+  pointer-events: all;
+}
+#show-key-bindings:hover { border-color: #555; color: #333; }
+
 /* Boss nameplate */
 #boss-nameplate {
   position: absolute;
