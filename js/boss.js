@@ -4,7 +4,7 @@ import { Particle, FloatingText } from './effects.js';
 import { Enemy } from './enemy.js';
 import { NUMBER_FONTS } from '../data/enemies.js';
 import { BOSS_ENCOUNTER_LINES, BOSS_DEFEAT_LINES } from '../data/lore.js';
-import { playKill } from './audio.js';
+import { playKill, playBossPhaseStinger } from './audio.js';
 import { state } from './state.js';
 import { hideBossNameplate } from './ui.js';
 
@@ -138,6 +138,7 @@ export class Boss {
       if (this.phaseTransitionTimer <= 0) {
         this.transitioning = false;
         this.phase = 2;
+        playBossPhaseStinger();
         state.screenShake = 15;
         state.flashAlpha = 0.8;
         state.hitstop = 0.12;

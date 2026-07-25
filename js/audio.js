@@ -58,6 +58,34 @@ export function playPerfectDodge() { playTone(1200, 0.2, 'sine', 0.08); setTimeo
 export function playOperatorEq() { playTone(600, 0.08, 'sine', 0.05); setTimeout(() => playTone(900, 0.06, 'square', 0.03), 40); }
 export function playCounter() { playTone(150, 0.25, 'sawtooth', 0.09); setTimeout(() => playTone(880, 0.15, 'square', 0.07), 50); }
 
+export function playHitConfirm(weight = 1) {
+  const freq = 200 - weight * 50;
+  playTone(freq, 0.08, 'square', 0.08 * weight);
+  playTone(freq * 0.5, 0.06, 'sine', 0.04 * weight);
+}
+
+export function playBlock() {
+  playTone(800, 0.05, 'square', 0.06);
+  playTone(600, 0.08, 'sawtooth', 0.03);
+}
+
+export function playExplosion() {
+  playTone(80, 0.3, 'sawtooth', 0.15);
+  playTone(40, 0.5, 'sine', 0.1);
+}
+
+export function playBossPhaseStinger() {
+  playTone(440, 0.15, 'square', 0.1);
+  setTimeout(() => playTone(880, 0.2, 'square', 0.12), 150);
+  setTimeout(() => playTone(1320, 0.3, 'square', 0.08), 300);
+}
+
+export function playCounterStinger() {
+  playTone(1200, 0.05, 'square', 0.12);
+  playTone(800, 0.08, 'sawtooth', 0.08);
+  playTone(1600, 0.1, 'sine', 0.06);
+}
+
 // ── Background music system ──
 const MUSIC = {
   track1: null,

@@ -4,7 +4,7 @@ import { Particle, DigitGlyph, FloatingText, AbsorbParticle, SlashTrail, LaserTr
 import { OPERATORS } from '../data/operators.js';
 import { NUMBER_FONTS } from '../data/enemies.js';
 import { Enemy } from './enemy.js';
-import { playDash, playMilestone, playOperatorAdd, playOperatorMul, playOperatorSub, playOperatorDiv, playOperatorEq, playGun, playPerfectDodge, playCounter } from './audio.js';
+import { playDash, playMilestone, playOperatorAdd, playOperatorMul, playOperatorSub, playOperatorDiv, playOperatorEq, playGun, playPerfectDodge, playCounter, playHitConfirm, playCounterStinger } from './audio.js';
 import { state } from './state.js';
 
 export const CHARACTERS = {
@@ -605,6 +605,7 @@ export class Player {
         }
 
         this.hitEnemies.add(enemy);
+        playHitConfirm(1);
 
         if (this.comboShield) {
           this.swordComboCount++;
@@ -663,6 +664,7 @@ export class Player {
     dmg *= 0.7;
     state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 10, Math.floor(dmg).toString(), '#666', 0.5, null, 12));
     enemy.takeDamage(dmg, this);
+    playHitConfirm(1.5);
   }
 
   executeCounterStrike(enemy) {
@@ -681,7 +683,7 @@ export class Player {
 
     state.screenShake = 14;
     state.hitstop = 0.08;
-    playCounter();
+    playCounterStinger();
 
     state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 25, '⚡ COUNTER STRIKE!', '#ffd700', 1.5, null, 28, true));
 

@@ -3,7 +3,7 @@ import { rand, randInt, dist, clamp, rng } from './utils.js';
 import { Particle, DigitGlyph, FloatingText, AbsorbParticle, BombProjectile, BlackHoleZone } from './effects.js';
 import { NUMBER_FONTS, ANOMALY_MODIFIERS, ENEMY_TYPES } from '../data/enemies.js';
 import { BARKS, SHAKE_MAP, LEDGER_FRAGMENTS } from '../data/lore.js';
-import { playHit, playKill } from './audio.js';
+import { playHit, playKill, playBlock, playExplosion } from './audio.js';
 import { state } from './state.js';
 import { Pickup, Powerup, LedgerFragmentPickup } from './powerups.js';
 import { emit } from './events.js';
@@ -258,6 +258,7 @@ export class Enemy {
     if (this.type === 'shield' && this.shieldHp > 0) {
       this.shieldHp -= dmg;
       if (this.shieldHp > 0) {
+        playBlock();
         state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, '🛡️ BLOCKED', '#00d2ff', 0.5, null, 12));
         for (let i = 0; i < 4; i++) {
           const a = rand(0, Math.PI * 2);
@@ -333,6 +334,10 @@ export class Enemy {
     const shakeVal = SHAKE_MAP[this.origType] || 1;
     state.screenShake = Math.min(this.value * 0.05 * shakeVal, 3);
     playKill(playerRef ? playerRef.value : 0);
+
+    if (this.origType === 'explosive') {
+      playExplosion();
+    }
 
     if (this.origType === 'splitter' && this.value > 3) {
       const halfVal = Math.max(1, Math.floor(this.value / 2));
