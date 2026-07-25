@@ -1,4 +1,6 @@
 let audioCtx = null;
+const activeVoices = [];
+const MAX_VOICES = 16;
 
 export function initAudio() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -6,6 +8,14 @@ export function initAudio() {
 
 function playTone(freq, duration, type, volume) {
   try {
+    while (activeVoices.length >= MAX_VOICES) {
+      const oldest = activeVoices.shift();
+      try {
+        oldest.oscillator.disconnect();
+        oldest.gain.disconnect();
+      } catch (e) { /* already disconnected */ }
+    }
+
     initAudio();
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
@@ -17,6 +27,14 @@ function playTone(freq, duration, type, volume) {
     gain.connect(audioCtx.destination);
     osc.start();
     osc.stop(audioCtx.currentTime + duration);
+
+    const entry = { oscillator: osc, gain };
+    activeVoices.push(entry);
+
+    osc.onended = () => {
+      const idx = activeVoices.indexOf(entry);
+      if (idx >= 0) activeVoices.splice(idx, 1);
+    };
   } catch(e) {}
 }
 
