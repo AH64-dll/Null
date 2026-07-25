@@ -49,6 +49,7 @@ export class Boss {
     this.undefinedInvulnTimer = 0;
     this.transitioning = false;
     this.phaseTransitionTimer = 0;
+    this.telegraphTimer = 0;
   }
 
   takeDamage(dmg, playerRef) {
@@ -119,6 +120,7 @@ export class Boss {
   update(dt) {
     if (this.dead) return false;
     this.hitFlash = Math.max(0, this.hitFlash - dt);
+    if (this.telegraphTimer > 0) this.telegraphTimer -= dt;
     this.wobble += dt * 2;
 
     const player = state.player;
@@ -163,6 +165,7 @@ export class Boss {
       if (this.attackTimer <= 0 && d < 350) {
         this.chargeDir = Math.atan2(dy, dx);
         this.charging = true;
+        this.telegraphTimer = 0.15;
         this.chargeTimer = 0.3 + rand(0, 0.2);
         this.attackTimer = (bossWave === 25 ? 1.5 : 2.5) + rand(0, 1);
         state.cameraZoom = Math.max(state.cameraZoom || 0, 0.6);
@@ -375,6 +378,29 @@ export class Boss {
     ctx.beginPath();
     ctx.arc(0, 0, this.size, 0, Math.PI * 2);
     ctx.fill();
+
+    if (this.telegraphTimer > 0) {
+      const progress = this.telegraphTimer / 0.15;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,50,50,${progress * 0.5})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size * (1 + (1 - progress) * 3), 0, Math.PI * 2);
+      ctx.stroke();
+      if (state.player) {
+        const dx = state.player.x - this.x;
+        const dy = state.player.y - this.y;
+        const angle = Math.atan2(dy, dx);
+        const len = this.size * 2;
+        ctx.strokeStyle = `rgba(255,50,50,${progress * 0.3})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(angle) * this.size, Math.sin(angle) * this.size);
+        ctx.lineTo(Math.cos(angle) * len, Math.sin(angle) * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     if (this.transitioning) {
       const pulse = Math.sin(Date.now() * 0.008) * 0.3 + 0.7;
