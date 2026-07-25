@@ -47,6 +47,8 @@ export class Boss {
     this.undefinedTimer = 0;
     this.undefinedTarget = randInt(10, 100);
     this.undefinedInvulnTimer = 0;
+    this.transitioning = false;
+    this.phaseTransitionTimer = 0;
   }
 
   takeDamage(dmg, playerRef) {
@@ -126,16 +128,27 @@ export class Boss {
     const d = Math.hypot(dx, dy);
     const bossWave = this.wave - (this.wave % 5) || 5;
 
-    if (this.hp <= this.maxHp * 0.5 && this.phase === 1 && bossWave !== 15) {
-      this.phase = 2;
-      state.screenShake = 15;
-      state.flashAlpha = 0.8;
-      state.hitstop = 0.12;
-      state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 30, '⚠️ PHASE 2: UNLEASHED', '#ff1744', 2.0, null, 28, true));
-      this.speed *= 1.4;
-      for (let i = 0; i < 40; i++) {
-        const a = rand(0, Math.PI * 2);
-        state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(4, 10), Math.sin(a) * rand(4, 10), rand(3, 8), '#ff1744', rand(0.5, 1.2)));
+    if (this.hp <= this.maxHp * 0.5 && this.phase === 1 && !this.transitioning && bossWave !== 15) {
+      this.transitioning = true;
+      this.phaseTransitionTimer = 1.0;
+      state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 40, '⚠ WARNING', '#ff4444', 1.2, null, 32));
+    }
+    if (this.transitioning) {
+      this.phaseTransitionTimer -= dt;
+      if (this.phaseTransitionTimer <= 0) {
+        this.transitioning = false;
+        this.phase = 2;
+        state.screenShake = 15;
+        state.flashAlpha = 0.8;
+        state.hitstop = 0.12;
+        state.floatingTexts.push(new FloatingText(W / 2, H / 2, '⚠ PHASE 2: UNLEASHED', '#ff2222', 1.5, null, 36));
+        for (let i = 0; i < 40; i++) {
+          const a = rand(0, Math.PI * 2);
+          state.particles.push(new Particle(
+            this.x, this.y, Math.cos(a) * rand(4, 12), Math.sin(a) * rand(4, 12),
+            rand(3, 8), '#ff4444', rand(0.3, 0.6)
+          ));
+        }
       }
     }
 
@@ -361,6 +374,17 @@ export class Boss {
     ctx.beginPath();
     ctx.arc(0, 0, this.size, 0, Math.PI * 2);
     ctx.fill();
+
+    if (this.transitioning) {
+      const pulse = Math.sin(Date.now() * 0.008) * 0.3 + 0.7;
+      ctx.strokeStyle = `rgba(255,0,0,${0.5 * pulse})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size * 2.5 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     ctx.restore();
   }
