@@ -8,66 +8,14 @@ import { playHit, playKill, playBlock, playExplosion } from './audio.js';
 import { state } from './state.js';
 import { Pickup, Powerup, LedgerFragmentPickup } from './powerups.js';
 import { emit } from './events.js';
-
-const SCALING = {
-  KILLS_PER_TIER: 10,
-  HP_GROWTH_BASE: 1.15,
-  DAMAGE_EXPONENT: 0.4
-};
-
-// Hard cap on infinity recursion so a single chain can't flood the field
-// (each of up to INFINITY_MAX_GENERATIONS generations spawns 2 children).
-const INFINITY_MAX_GENERATIONS = 2;
-const MAX_ENEMIES_HARD_CAP = 80;
-
-function getClass(typeId) {
-  const entry = ENEMY_TYPES.find(e => e.id === typeId);
-  return entry ? entry.class : 'standard';
-}
-
-export function getHpMult() {
-  if (!state) return 1;
-  // Continuous (per-kill) growth instead of a stepped decile window,
-  // so enemies always scale — no free 9-kill "easy" stretch each tier.
-  return Math.pow(SCALING.HP_GROWTH_BASE, state.kills / SCALING.KILLS_PER_TIER);
-}
-
-function getDamageMult() {
-  const hpMult = getHpMult();
-  return Math.pow(hpMult, SCALING.DAMAGE_EXPONENT);
-}
-
-function pickEnemyType() {
-  const wave = state ? state.wave : 0;
-  const pool = ['normal', 'fast', 'tank', 'shooter', 'splitter'];
-  if (wave >= 5) pool.push('fraction');
-  if (wave >= 6) pool.push('dasher');
-  if (wave >= 8) pool.push('negative');
-  if (wave >= 9) pool.push('bomber');
-  if (wave >= 10) pool.push('imaginary');
-  if (wave >= 12) pool.push('prime');
-  if (wave >= 14) pool.push('voidcaller');
-  if (wave >= 15) pool.push('exponent');
-  if (wave >= 20) pool.push('infinity');
-  const kills = state ? state.kills : 0;
-  if (kills > 0 && Math.floor(kills / SCALING.KILLS_PER_TIER) % 3 === 0 && rng() < 0.5) {
-    return 'elite';
-  }
-  const weights = pool.map(t => t === 'normal' ? 2 : 1);
-  const total = weights.reduce((a, b) => a + b, 0);
-  let r = rng() * total;
-  for (let i = 0; i < pool.length; i++) {
-    r -= weights[i];
-    if (r <= 0) return pool[i];
-  }
-  return 'normal';
-}
+import { SCALING, INFINITY_MAX_GENERATIONS, MAX_ENEMIES_HARD_CAP, getClass, getHpMult, getDamageMult, pickEnemyType } from './enemy-utils.js';
+export { getHpMult };
 
 export class Enemy {
   constructor(value, x, y, forcedType) {
     this.x = x; this.y = y;
     this.value = value;
-    this.type = forcedType || pickEnemyType();
+    this.type = forcedType || pickEnemyType(state.wave);
     this.anomaly = null;
     this.origType = this.type;
     if (this.type === 'fast') {
