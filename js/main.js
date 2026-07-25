@@ -247,6 +247,7 @@ function update(dt) {
         return false;
       }
       if (p.type === 'medkit') {
+        if (state.player.hp >= state.player.maxHp) return true;
         const heal = state.player.maxHp * 0.3;
         state.player.hp = Math.min(state.player.maxHp, state.player.hp + heal);
         state.floatingTexts.push(new FloatingText(p.x, p.y - 20, `+${Math.floor(heal)} HP`, '#00ff66', 1.0, null, 18));

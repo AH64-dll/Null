@@ -17,7 +17,7 @@ export class Player {
     this.charCfg = charCfg;
     this.maxHp = 70;
     this.hp = 70;
-    this.speed = 2.0;
+    this.speed = 2.4;
     this.size = 40;
     this.baseSize = 40;
     this.attackCooldown = 0;
@@ -56,6 +56,7 @@ export class Player {
     this.overflowActive = false;
     this.overflowTimer = 0;
     this.overflowDuration = 4;
+    this.overflowScale = 2;
     this.infinityMeter = 0;
     this.infinityMax = 100;
     this.infinityCharged = false;
@@ -128,7 +129,7 @@ export class Player {
     }
 
     if (this.dashTimer > 0) {
-      const dashSpd = 5 + (this.dashRangeBonus || 0);
+      const dashSpd = 5.5 + (this.dashRangeBonus || 0);
       this.x += this.dashDir.x * dashSpd;
       this.y += this.dashDir.y * dashSpd;
       this.dashTimer -= dt;
@@ -247,8 +248,8 @@ export class Player {
 
     this.size = this.baseSize + Math.min(this.value * 0.3, 60);
     this.slashRadius = 60 + Math.min(this.value * 0.2, 40) + (this.reachBonus || 0);
-    this.speed = (2.0 - Math.min(this.value * 0.003, 1.0) + (this.specializationSpeedMod || 0)) * this.speedBuff;
-    this.speed = Math.max(1.5, this.speed);
+    this.speed = (2.4 - Math.min(this.value * 0.003, 1.0)) * this.speedBuff;
+    this.speed = Math.max(1.8, this.speed);
 
     this.fontIndex = Math.floor(this.value / 10) % NUMBER_FONTS.length;
 
@@ -313,7 +314,8 @@ export class Player {
     const op = OPERATORS[this.operators[this.activeOpIndex]];
     if (!op) return false;
 
-    const baseDmg = 1.05 * (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
+    let baseDmg = 1.05 * (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
+    if (this.overflowActive) baseDmg *= this.overflowScale;
     const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
     this.attackCooldown = Math.max(0.15, cd);
     this.gunCooldown = this.attackCooldown;
@@ -631,7 +633,7 @@ export class Player {
     else if (op.dmg) dmg = (op.dmg + ev * 0.3) * totalDmgBuff;
     else dmg = (10 + ev * 0.5) * totalDmgBuff;
 
-    if (this.overflowActive) dmg *= 2;
+    if (this.overflowActive) dmg *= this.overflowScale;
 
     if (this.hasRelic('momentum')) {
       if (this.momentumEnemy === enemy && this.momentumTimer > 0) {
@@ -668,7 +670,8 @@ export class Player {
     this.y = clamp(enemy.y - Math.sin(angle) * 35, this.size, H - this.size);
 
     const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-    const counterDmg = (45 + effectiveValue(this.value) * 3.5) * totalDmgBuff * 2.5 * 0.7;
+    let counterDmg = (45 + effectiveValue(this.value) * 3.5) * totalDmgBuff * 2.5 * 0.7;
+    if (this.overflowActive) counterDmg *= this.overflowScale;
 
     state.particles.push(new LaserTracer(this.x - 120, this.y - 120, this.x + 120, this.y + 120, '#ffd700', 8));
     state.particles.push(new LaserTracer(this.x - 120, this.y + 120, this.x + 120, this.y - 120, '#ffd700', 8));
