@@ -683,6 +683,8 @@ export class Player {
 
     state.screenShake = 14;
     state.hitstop = 0.08;
+    state.flashAlpha = 0.5;
+    state.vignetteAlpha = 0.3;
     playCounterStinger();
 
     state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 25, '⚡ COUNTER STRIKE!', '#ffd700', 1.5, null, 28, true));
@@ -769,8 +771,8 @@ export class Player {
     this.nearEnemyDuringDash = null;
     this.dashCooldown = 0;
     state.screenShake = 5;
-    state.hitstop = 0.06;
-    state.flashAlpha = 0.3;
+    state.hitstop = 0.12;
+    state.flashAlpha = 0.4;
     state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 15, '+PERFECT', '#222', 1.0, null, 22));
     for (let i = 0; i < 25; i++) {
       const a = rand(0, Math.PI * 2);
