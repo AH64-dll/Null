@@ -45,7 +45,7 @@ describe('Enemy', () => {
   it('takeDamage kills enemy when hp <= 0', () => {
     const e = new Enemy(10, 100, 200, 'normal');
     e.takeDamage(9999, state.player);
-    expect(e.dead).toBe(true);
+    expect(e.dissolveTimer).toBeGreaterThan(0);
   });
 
   it('die increments kills and score', () => {

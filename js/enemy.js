@@ -208,6 +208,7 @@ export class Enemy {
     this.hitFlash = 0;
     this.flashTimer = 0;
     this.dead = false;
+    this.dissolveTimer = 0;
     this.approachTimer = 0;
     this.displayNumber = this.generateDisplayNumber();
   }
@@ -329,7 +330,6 @@ export class Enemy {
 
   die(playerRef) {
     if (this.dead) return;
-    this.dead = true;
 
     const shakeVal = SHAKE_MAP[this.origType] || 1;
     state.screenShake = Math.min(this.value * 0.05 * shakeVal, 3);
@@ -508,10 +508,20 @@ export class Enemy {
         ['dmg', 'speed', 'shield'][randInt(0, 2)]
       ));
     }
+
+    this.dissolveTimer = 0.4;
   }
 
   update(dt) {
     if (this.dead) return false;
+    if (this.dissolveTimer > 0) {
+      this.dissolveTimer -= dt;
+      if (this.dissolveTimer <= 0) {
+        this.dissolveTimer = 0;
+        this.dead = true;
+      }
+      return true;
+    }
     this.hitFlash = Math.max(0, this.hitFlash - dt);
     if (this.flashTimer > 0) this.flashTimer -= dt;
     this.wobble += dt * 2;
@@ -987,6 +997,19 @@ export class Enemy {
       ctx.arc(0, 0, this.size, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
+    }
+
+    if (this.dissolveTimer > 0) {
+      const progress = 1 - this.dissolveTimer / 0.4;
+      ctx.save();
+      ctx.globalAlpha = 1 - progress;
+      ctx.scale(1 - progress * 0.5, 1 - progress * 0.5);
+      ctx.fillStyle = `rgba(255,255,255,${progress * 0.6})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size * (1 + progress * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
     }
 
     const hpW = this.size * 1.2;
