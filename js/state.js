@@ -39,7 +39,7 @@ export const state = {
   gameMode: 'normal',
   restDuration: 6,
   highScore: 0,
-  bestWave: parseInt(localStorage.getItem('nullBestWave') || '0'),
+  bestWave: parseInt(localStorage.getItem('nzBestWave') || '0'),
   specializationChoiceActive: false,
   _pendingSpec: null,
   fragmentsPickedUp: null,

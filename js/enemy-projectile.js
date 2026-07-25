@@ -24,7 +24,8 @@ export class EnemyProjectile {
     }
     const player = state.player;
     if (player && dist(this, player) < this.size + player.size * 0.25) {
-      player.takeDamage(this.value * 5.0);
+      const dmgMult = Math.pow(1.15, state.kills / 10) ** 0.4;
+      player.takeDamage(this.value * 5.0 * dmgMult);
       for (let i = 0; i < 6; i++) {
         state.particles.push(new Particle(this.x, this.y, rand(-3, 3), rand(-3, 3), rand(2, 4), '#666', rand(0.2, 0.4)));
       }

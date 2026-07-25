@@ -336,7 +336,7 @@ export class Enemy {
       state.enemies.push(e);
     }
 
-    if (!state.fragmentsPickedUp) state.fragmentsPickedUp = JSON.parse(localStorage.getItem('nz_fragments') || '[]');
+    if (!state.fragmentsPickedUp) state.fragmentsPickedUp = [];
     const uncollectedIds = LEDGER_FRAGMENTS.filter(f => !state.fragmentsPickedUp.includes(f.id)).map(f => f.id);
     if (uncollectedIds.length > 0) {
       const dropChance = (state.wave >= 5 && state.wave % 5 === 0) ? 0.15 : 0.03;
@@ -356,7 +356,7 @@ export class Enemy {
     state.score += absorbed * 10;
     state.kills++;
     state.combo++;
-    state.comboTimer = 2;
+    state.comboTimer = Math.max(state.comboTimer, 2);
     if (playerRef.hasRelic && playerRef.hasRelic('leastCommonMult')) playerRef.dashCooldown = Math.max(0, playerRef.dashCooldown * 0.8);
 
     if (this.anomaly) {
@@ -651,7 +651,6 @@ export class Enemy {
           }
         }
       } else {
-        this.skillTimer -= dt;
         if (this.skillTimer <= 0 && d < this.size * 4) {
           this.skillTimer = rand(4, 7);
           this.surgeCharging = true;
@@ -883,24 +882,6 @@ export class Enemy {
       ctx.beginPath();
       ctx.arc(0, 0, bgSize + 5, 0, Math.PI * 2);
       ctx.stroke();
-    } else if (this.type === 'imaginary') {
-      // Brighter telegraph ~0.3s before a phase-out, so it reads as a dodge cue.
-      if (this.phaseTimer < 0.3) {
-        ctx.strokeStyle = `rgba(80,80,160,${0.2})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(0, 0, bgSize + 3, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    } else if (this.type === 'fraction') {
-      // HP bar shown as a literal fraction of current/max.
-      const num = Math.max(1, Math.round(this.hp));
-      const den = Math.max(1, Math.round(this.maxHp));
-      ctx.fillStyle = 'rgba(60,60,60,0.7)';
-      ctx.font = `${11 * (state.textScale || 1)}px "Times New Roman", serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`${num}/${den}`, 0, hpY - 3);
     }
 
     if (this.anomaly) {

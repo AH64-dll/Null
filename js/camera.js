@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { W, H } from './canvas.js';
 
 export const Camera = {
   update(dt) {
@@ -37,7 +38,7 @@ export const Camera = {
     }
     if (state.flashAlpha > 0) {
       ctx.fillStyle = `rgba(255,255,255,${state.flashAlpha})`;
-      ctx.fillRect(0, 0, 1000, 700);
+      ctx.fillRect(0, 0, W, H);
     }
   },
   reset(ctx) {

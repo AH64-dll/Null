@@ -578,7 +578,7 @@ export function hideBossNameplate() {
 export function showEpilogue() {
   const p = state.player;
   if (!p) return;
-  const modeKey = 'nullHighScore_' + (state.gameMode || 'normal');
+  const modeKey = 'nzHighScore_' + (state.gameMode || 'normal');
   const modeHigh = parseInt(localStorage.getItem(modeKey) || '0');
   if (state.score > modeHigh) {
     localStorage.setItem(modeKey, String(state.score));
@@ -605,7 +605,7 @@ export function showEpilogue() {
 
   if (state.wave > state.bestWave) {
     state.bestWave = state.wave;
-    localStorage.setItem('nullBestWave', String(state.bestWave));
+    localStorage.setItem('nzBestWave', String(state.bestWave));
   }
 
   document.getElementById('game-over').classList.remove('hidden');

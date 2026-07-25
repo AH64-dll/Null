@@ -172,11 +172,16 @@ export class Player {
     } else {
       this.dashing = false;
       this.nearEnemyDuringDash = null;
+      const kb = window.keyBindings || {};
+      const moveUp = kb.moveUp || ['w', 'arrowup'];
+      const moveDown = kb.moveDown || ['s', 'arrowdown'];
+      const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
+      const moveRight = kb.moveRight || ['d', 'arrowright'];
       let dx = 0, dy = 0;
-      if (window.keys['w'] || window.keys['arrowup']) dy = -1;
-      if (window.keys['s'] || window.keys['arrowdown']) dy = 1;
-      if (window.keys['a'] || window.keys['arrowleft']) dx = -1;
-      if (window.keys['d'] || window.keys['arrowright']) dx = 1;
+      if (moveUp.some(k => window.keys[k])) dy = -1;
+      if (moveDown.some(k => window.keys[k])) dy = 1;
+      if (moveLeft.some(k => window.keys[k])) dx = -1;
+      if (moveRight.some(k => window.keys[k])) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
       this.x += dx * this.speed;
       this.y += dy * this.speed;
@@ -573,7 +578,7 @@ export class Player {
           }
         } else if (op.symbol === '÷') {
           this.applyMeleeDamage(enemy, op);
-          if (enemy.hp <= 0 && op.splitCount) {
+          if (enemy.hp <= 0 && op.splitCount && enemy.type !== 'boss') {
             for (let i = 0; i < op.splitCount; i++) {
               const frag = new Enemy(Math.max(1, Math.floor(enemy.value / op.splitCount)), enemy.x + rand(-15, 15), enemy.y + rand(-15, 15), enemy.origType || 'normal');
               frag.size = Math.max(8, enemy.size * 0.4);

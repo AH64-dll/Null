@@ -20,6 +20,7 @@ if (!keyBindings) {
     keyBindings[action] = [...keys];
   }
 }
+window.keyBindings = keyBindings;
 let mouseX = 0, mouseY = 0;
 window.mouseX = mouseX;
 window.mouseY = mouseY;
@@ -89,7 +90,7 @@ function checkAchievements() {
 }
 
 function initGame() {
-  const modeKey = 'nullHighScore_' + (state.gameMode || 'normal');
+  const modeKey = 'nzHighScore_' + (state.gameMode || 'normal');
   state.highScore = parseInt(localStorage.getItem(modeKey) || '0');
   state.player = new Player(state.selectedChar || '0');
   state.clone = null;
@@ -121,6 +122,10 @@ function initGame() {
   state.hitstop = 0;
   state.flashAlpha = 0;
   state.specializationChoiceActive = false;
+  state.takenChoices = new Set();
+  state.restCount = 0;
+
+  state.fragmentsPickedUp = JSON.parse(localStorage.getItem('nz_fragments') || '[]');
 
   state.mathSymbols = [];
   for (let i = 0; i < 20; i++) {
@@ -312,20 +317,6 @@ function update(dt) {
 
   if (state.player.attackDuration > 0) {
     state.player.checkSlashHit();
-  }
-
-  for (const p of state.particles) {
-    if (p.isDamageZone && p.alive) {
-      p.damageTimer -= dt;
-      if (p.damageTimer <= 0) {
-        p.damageTimer = 0.3;
-        for (const e of state.enemies) {
-          if (Math.hypot(p.x - e.x, p.y - e.y) < e.size * 0.5 + p.size && !e.dead) {
-            e.takeDamage(p.zoneDamage, state.player);
-          }
-        }
-      }
-    }
   }
 
   checkAchievements();
@@ -670,6 +661,15 @@ function startKeyCapture(e) {
   const handler = (ev) => {
     ev.preventDefault();
     const key = ev.key ? ev.key.toLowerCase() : '';
+    if (!key && ev.button !== undefined) {
+      btn.textContent = 'mouse' + (ev.button + 1);
+      btn.classList.remove('capturing');
+      keyBindings[action][idx] = 'mouse' + (ev.button + 1);
+      localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+      document.removeEventListener('keydown', handler);
+      document.removeEventListener('mousedown', handler);
+      return;
+    }
     btn.textContent = key || 'mouse' + ev.button;
     btn.classList.remove('capturing');
     keyBindings[action][idx] = key;
@@ -737,5 +737,4 @@ document.addEventListener('show-specialization-choice', (e) => {
   showSpecializationChoiceScreen(e.detail.milestone);
 });
 
-initGame();
 requestAnimationFrame(gameLoop);

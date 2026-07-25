@@ -4,10 +4,12 @@ const MAX_VOICES = 16;
 
 export function initAudio() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
 }
 
 function playTone(freq, duration, type, volume) {
   try {
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
     while (activeVoices.length >= MAX_VOICES) {
       const oldest = activeVoices.shift();
       try {
