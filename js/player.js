@@ -321,7 +321,7 @@ export class Player {
     const op = OPERATORS[this.operators[this.activeOpIndex]];
     if (!op) return false;
 
-    const baseDmg = 1.5 * (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
+    const baseDmg = 1.05 * (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
     const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
     this.attackCooldown = Math.max(0.15, cd);
     this.gunCooldown = this.attackCooldown;
@@ -660,6 +660,7 @@ export class Player {
       playMilestone();
     }
 
+    dmg *= 0.7;
     state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - enemy.size - 10, Math.floor(dmg).toString(), '#666', 0.5, null, 12));
     enemy.takeDamage(dmg, this);
   }
@@ -673,7 +674,7 @@ export class Player {
     this.y = clamp(enemy.y - Math.sin(angle) * 35, this.size, H - this.size);
 
     const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-    const counterDmg = (45 + effectiveValue(this.value) * 3.5) * totalDmgBuff * 2.5;
+    const counterDmg = (45 + effectiveValue(this.value) * 3.5) * totalDmgBuff * 2.5 * 0.7;
 
     state.particles.push(new LaserTracer(this.x - 120, this.y - 120, this.x + 120, this.y + 120, '#ffd700', 8));
     state.particles.push(new LaserTracer(this.x - 120, this.y + 120, this.x + 120, this.y - 120, '#ffd700', 8));
@@ -761,7 +762,7 @@ export class Player {
   perfectDash(enemy) {
     if (!enemy || enemy.dead) return;
     this.perfectDashCooldowns.set(enemy, 2.0);
-    const dmg = (24 + effectiveValue(this.value) * 0.9) * this.dmgBuff;
+    const dmg = (24 + effectiveValue(this.value) * 0.9) * this.dmgBuff * 0.7;
     enemy.takeDamage(dmg, this);
     this.nearEnemyDuringDash = null;
     this.dashCooldown = 0;
@@ -811,7 +812,7 @@ export class Player {
       this.infinityMeter = 0;
       for (const e of state.enemies) {
         const d = Math.hypot(e.x - this.x, e.y - this.y);
-        if (d < 200) e.takeDamage(30 + Math.min(this.value, 200) * 0.8, this);
+        if (d < 200) e.takeDamage((30 + Math.min(this.value, 200) * 0.8) * 0.7, this);
       }
       state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '∞ INFINITY BURST', '#7c4dff', 1.5, null, 36));
       state.screenShake = 8;

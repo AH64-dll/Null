@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Player } from '../player.js';
 import { state } from '../state.js';
 
@@ -97,6 +97,34 @@ describe('Critical gameplay regression checks', () => {
     player.operators = [];
     player.activeOpIndex = 0;
     expect(() => player.swapOperator()).not.toThrow();
+  });
+
+  it('gun base damage multiplier is 1.05 (1.5 × 0.7)', () => {
+    const mockEnemy = {
+      x: 100, y: 100, size: 10, dead: false,
+      takeDamage: vi.fn()
+    };
+    player.value = 0;
+    player.dmgBuff = 1;
+    player.specializationDmgBuff = 0;
+    player.overflowActive = false;
+    player.hitCounter = 0;
+    player.applyMeleeDamage(mockEnemy, { dmg: 8 });
+    const dmgArg = mockEnemy.takeDamage.mock.calls[0][0];
+    expect(dmgArg).toBeCloseTo(5.6, 1);
+  });
+
+  it('infinity burst damage is reduced by 30%', () => {
+    const enemy = {
+      x: player.x, y: player.y, size: 10, dead: false,
+      takeDamage: vi.fn(), hp: 999
+    };
+    state.enemies = [enemy];
+    player.value = 0;
+    player.infinityCharged = true;
+    player.activateInfinityBurst();
+    const dmgArg = enemy.takeDamage.mock.calls[0][0];
+    expect(dmgArg).toBeCloseTo(21, 0);
   });
 
   it('fireGun dispatches burst type correctly', () => {
