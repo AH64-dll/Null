@@ -9,6 +9,7 @@ import { startWave, endWave, spawnEnemy } from './wave.js';
 import { updateHUD, showChoiceScreen, hideChoiceScreen, showSpecializationChoiceScreen, hideSpecializationChoiceScreen, showEpilogue, renderCodex, renderAchievements, renderCharacterSelect } from './ui.js';
 import { initHazards, updateHazards, drawHazards } from './hazards.js';
 import { REST_FLAVOR, LEDGER_FRAGMENTS } from '../data/lore.js';
+import { Camera } from './camera.js';
 
 window.keys = {};
 let mouseX = 0, mouseY = 0;
@@ -448,42 +449,11 @@ function gameLoop(time) {
 
   const worldDt = state.perfectDodgeTimeDilation > 0 ? dt * 0.2 : dt;
 
-  if (state.accessibilityMode) {
-    state.screenShake = 0;
-    state.screenShakeX = 0;
-    state.screenShakeY = 0;
-    state.flashAlpha = 0;
-    state.cameraZoom = 0;
-  } else {
-    if (state.screenShake > 0) {
-      state.screenShakeX = rand(-state.screenShake, state.screenShake);
-      state.screenShakeY = rand(-state.screenShake, state.screenShake);
-      state.screenShake *= 0.85;
-      if (state.screenShake < 0.1) state.screenShake = 0;
-    } else {
-      state.screenShakeX = 0;
-      state.screenShakeY = 0;
-    }
-
-    if (state.flashAlpha > 0) state.flashAlpha *= 0.9;
-    if (state.flashAlpha < 0.01) state.flashAlpha = 0;
-
-    if (state.cameraZoom > 0) {
-      state.cameraZoom -= rawDt * 1.2;
-      if (state.cameraZoom < 0) state.cameraZoom = 0;
-    }
-  }
+  Camera.update(dt);
 
   const biome = getBiome();
   ctx.fillStyle = biome.bg;
-  ctx.save();
-  ctx.translate(state.screenShakeX, state.screenShakeY);
-  if (state.cameraZoom > 0) {
-    const scale = 1 + state.cameraZoom * 0.15;
-    ctx.translate(W / 2, H / 2);
-    ctx.scale(scale, scale);
-    ctx.translate(-W / 2, -H / 2);
-  }
+  Camera.apply(ctx);
   ctx.fillRect(-5, -5, W + 10, H + 10);
 
   if (state.wave >= 5) {
@@ -501,18 +471,13 @@ function gameLoop(time) {
   }
   draw();
 
-  ctx.restore();
+  Camera.reset(ctx);
 
   if (state.perfectDodgeTimeDilation > 0) {
     const grad = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, W * 0.6);
     grad.addColorStop(0, 'rgba(255, 215, 0, 0)');
     grad.addColorStop(1, 'rgba(255, 215, 0, 0.25)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  if (state.flashAlpha > 0) {
-    ctx.fillStyle = `rgba(255,255,255,${state.flashAlpha})`;
     ctx.fillRect(0, 0, W, H);
   }
 
