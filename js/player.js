@@ -4,7 +4,7 @@ import { Particle, DigitGlyph, FloatingText, AbsorbParticle, SlashTrail, LaserTr
 import { OPERATORS } from '../data/operators.js';
 import { NUMBER_FONTS } from '../data/enemies.js';
 import { Enemy } from './enemy.js';
-import { playSlash, playDash, playMilestone, playOperatorAdd, playOperatorMul, playOperatorSub, playOperatorDiv, playOperatorEq, playGun, playPerfectDodge, playCounter } from './audio.js';
+import { playDash, playMilestone, playOperatorAdd, playOperatorMul, playOperatorSub, playOperatorDiv, playOperatorEq, playGun, playPerfectDodge, playCounter } from './audio.js';
 import { state } from './state.js';
 
 export const CHARACTERS = {
@@ -39,7 +39,7 @@ export class Player {
     this.charCfg = charCfg;
     this.maxHp = 70;
     this.hp = 70;
-    this.speed = 3.5;
+    this.speed = 2.0;
     this.size = 40;
     this.baseSize = 40;
     this.attackCooldown = 0;
@@ -66,7 +66,7 @@ export class Player {
     this.contradictionNovaTimer = 0;
     this.operators = ['add'];
     this.activeOpIndex = 0;
-    this.overflowCharges = 0;
+    this.overflowCharges = 1;
     this.attackCooldownReduction = 0;
     this.parryWindow = 0;
     this.killCounter = 0;
@@ -149,7 +149,7 @@ export class Player {
     }
 
     if (this.dashTimer > 0) {
-      const dashSpd = 12 + (this.dashRangeBonus || 0);
+      const dashSpd = 5 + (this.dashRangeBonus || 0);
       this.x += this.dashDir.x * dashSpd;
       this.y += this.dashDir.y * dashSpd;
       this.dashTimer -= dt;
@@ -163,7 +163,7 @@ export class Player {
       }
       this.nearEnemyDuringDash = null;
 
-      if (this.hasRelic && (this.hasRelic('afterimage') || this.dashTrail)) {
+      if (this.hasRelic('afterimage') || this.dashTrail) {
         this.afterimageTick -= dt;
         if (this.afterimageTick <= 0) {
           this.afterimageTick = 0.06;
@@ -232,7 +232,7 @@ export class Player {
     }
 
     if (this.infinityMeter < this.infinityMax) {
-      this.infinityMeter = Math.min(this.infinityMax, this.infinityMeter + dt * 0.5 + this.value * 0.005);
+      this.infinityMeter = Math.min(this.infinityMax, this.infinityMeter + dt * 0.4 + Math.min(this.value, 200) * 0.003);
     }
     if (this.infinityMeter >= this.infinityMax && !this.infinityCharged) {
       this.infinityCharged = true;
@@ -260,8 +260,8 @@ export class Player {
 
     this.size = this.baseSize + Math.min(this.value * 0.3, 60);
     this.slashRadius = 60 + Math.min(this.value * 0.2, 40) + (this.reachBonus || 0);
-    this.speed = (3.5 - Math.min(this.value * 0.003, 1.0) + (this.specializationSpeedMod || 0)) * this.speedBuff;
-    this.speed = Math.max(2.5, this.speed);
+    this.speed = (2.0 - Math.min(this.value * 0.003, 1.0) + (this.specializationSpeedMod || 0)) * this.speedBuff;
+    this.speed = Math.max(1.5, this.speed);
 
     this.fontIndex = Math.floor(this.value / 10) % NUMBER_FONTS.length;
 
@@ -293,26 +293,7 @@ export class Player {
       }
     }
 
-    if (this.hasRelic('proofByContradiction')) {
-      const timeSinceLastHit = state.gameTime - this.lastDamageTime;
-      if (timeSinceLastHit >= 8 && this.contradictionNovaTimer === 0) {
-        this.contradictionNovaTimer = 1;
-        for (const e of state.enemies) {
-          const d = Math.hypot(e.x - this.x, e.y - this.y);
-          if (d < 200) e.takeDamage(effectiveValue(this.value) * 0.1 + 5, this);
-        }
-        for (let i = 0; i < 30; i++) {
-          const a = (i / 30) * Math.PI * 2;
-          state.particles.push(new Particle(
-            this.x + Math.cos(a) * 30, this.y + Math.sin(a) * 30,
-            Math.cos(a) * 6, Math.sin(a) * 6,
-            rand(3, 6), '#999', rand(0.5, 1.0)
-          ));
-        }
-        state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, '∴ CONTRADICTION', '#777', 1.5, null, 16));
-        state.screenShake = 3;
-      }
-    }
+
   }
 
   shootGun(angle) {
@@ -332,154 +313,7 @@ export class Player {
       }
     }
 
-    if (this.gunCooldown > 0) return false;
-    this.gunCooldown = 0.12 * (this.gunCdMult || 1);
-    this.attackDuration = 0; // Animation cancel sword recovery frame
-
-    const totalDmgBuff = this.dmgBuff + (this.specializationDmgBuff || 0);
-    const gunDmg = (8 + effectiveValue(this.value) * 0.25) * totalDmgBuff * (this.overflowActive ? 2 : 1);
-
-    const muzzleX = this.x + Math.cos(angle) * (this.size * 0.5);
-    const muzzleY = this.y + Math.sin(angle) * (this.size * 0.5);
-    for (let i = 0; i < 4; i++) {
-      const a = angle + rand(-0.3, 0.3);
-      state.particles.push(new Particle(
-        muzzleX, muzzleY,
-        Math.cos(a) * rand(4, 8), Math.sin(a) * rand(4, 8),
-        rand(2, 5), '#00e5ff', rand(0.1, 0.3)
-      ));
-    }
-
-    const range = 500;
-    let hitTarget = null;
-    let hitDist = range;
-
-    const ricochet = this.hasRelic && this.hasRelic('ricochet');
-    const echoOp = (this.hasRelic && this.hasRelic('operatorEcho')) ? OPERATORS[this.operators[this.activeOpIndex]] : null;
-
-    const hits = [];
-    for (const enemy of state.enemies) {
-      if (enemy.dead) continue;
-      const dx = enemy.x - muzzleX;
-      const dy = enemy.y - muzzleY;
-      const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
-      if (proj > 0 && proj < range) {
-        const perpDist = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
-        if (perpDist < enemy.size * 0.6) {
-          hits.push({ enemy, proj });
-        }
-      }
-    }
-    hits.sort((a, b) => a.proj - b.proj);
-
-    let targets = hits.slice(0, (ricochet ? 2 : 1) + (this.gunPierce || 0)).map(h => h.enemy);
-    let beamEndX = muzzleX + Math.cos(angle) * range;
-    let beamEndY = muzzleY + Math.sin(angle) * range;
-
-    if (targets.length === 0 && ricochet) {
-      let best = null, bestD = 150;
-      for (const enemy of state.enemies) {
-        if (enemy.dead) continue;
-        const d = Math.hypot(enemy.x - muzzleX, enemy.y - muzzleY);
-        if (d < bestD) { bestD = d; best = enemy; }
-      }
-      if (best) {
-        targets = [best];
-        beamEndX = best.x; beamEndY = best.y;
-        angle = Math.atan2(best.y - muzzleY, best.x - muzzleX);
-      }
-    } else if (targets.length > 0) {
-      beamEndX = targets[targets.length - 1].x;
-      beamEndY = targets[targets.length - 1].y;
-    }
-
-    state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', 3));
-    playGun();
-
-    for (const target of targets) {
-      this.hitCounter++;
-      const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
-      const isCrit = carried || rng() < 0.15;
-      const finalDmg = isCrit ? gunDmg * 2.0 : gunDmg;
-
-      state.floatingTexts.push(new FloatingText(
-        target.x, target.y - target.size - 10,
-        Math.floor(finalDmg).toString(),
-        isCrit ? (carried ? '#b14cff' : '#ffea00') : '#00e5ff',
-        0.5, null, isCrit ? 20 : 13, isCrit
-      ));
-      if (carried) {
-        state.floatingTexts.push(new FloatingText(target.x, target.y - target.size - 28, 'CARRIED!', '#b14cff', 0.7, null, 16));
-        this.relicVFX('#b14cff');
-        playMilestone();
-      }
-
-      target.takeDamage(finalDmg, this);
-      state.combo++;
-      state.comboTimer = 3.0;
-
-      if (isCrit && this.critExplode && target.hp <= 0) {
-        for (const e of state.enemies) {
-          if (e === target || e.dead) continue;
-          if (Math.hypot(e.x - target.x, e.y - target.y) < 90) {
-            e.takeDamage(finalDmg * 0.5, this);
-          }
-        }
-        state.floatingTexts.push(new FloatingText(target.x, target.y - 30, '✸', '#ff5500', 0.6, null, 20));
-      }
-
-      if (echoOp) {
-        if (echoOp.symbol === '+' && echoOp.knockback) {
-          const kbAngle = Math.atan2(target.y - this.y, target.x - this.x);
-          target.x += Math.cos(kbAngle) * echoOp.knockback * 0.25;
-          target.y += Math.sin(kbAngle) * echoOp.knockback * 0.25;
-        } else if (echoOp.symbol === '−' && echoOp.pullForce) {
-          const pullAngle = Math.atan2(this.y - target.y, this.x - target.x);
-          target.x += Math.cos(pullAngle) * echoOp.pullForce * 0.025;
-          target.y += Math.sin(pullAngle) * echoOp.pullForce * 0.025;
-        } else if (echoOp.symbol === '÷' && target.hp <= 0) {
-          const splitVal = Math.max(1, Math.floor(target.value * 0.4));
-          const half = Math.max(1, Math.floor((echoOp.splitCount || 3) / 2));
-          for (let i = 0; i < half; i++) {
-            const frag = new Enemy(splitVal, target.x + rand(-25, 25), target.y + rand(-25, 25), target.origType || 'normal');
-            frag.size = Math.max(8, target.size * 0.45);
-            frag.hp = Math.max(2, Math.floor(target.maxHp * 0.25));
-            frag.maxHp = frag.hp;
-            state.enemies.push(frag);
-          }
-        }
-      }
-
-      for (let i = 0; i < 6; i++) {
-        const a = angle + Math.PI + rand(-0.8, 0.8);
-        state.particles.push(new Particle(
-          beamEndX, beamEndY,
-          Math.cos(a) * rand(2, 6), Math.sin(a) * rand(2, 6),
-          rand(2, 4), '#00e5ff', rand(0.15, 0.4)
-        ));
-      }
-    }
-
-    if (this.gunSplit && targets.length > 0) {
-      const extraHits = new Set();
-      for (const t of targets) {
-        let best = null, bestD = 75;
-        for (const e of state.enemies) {
-          if (e.dead || targets.includes(e) || extraHits.has(e)) continue;
-          const d = Math.hypot(e.x - t.x, e.y - t.y);
-          if (d < bestD) { bestD = d; best = e; }
-        }
-        if (best) {
-          extraHits.add(best);
-          const splitDmg = gunDmg * 0.6;
-          best.takeDamage(splitDmg, this);
-          state.floatingTexts.push(new FloatingText(best.x, best.y - best.size - 8, Math.floor(splitDmg).toString(), '#7c4dff', 0.5, null, 11));
-          state.particles.push(new LaserTracer(t.x, t.y, best.x, best.y, 'rgba(124,77,255,0.7)', 2));
-        }
-      }
-    }
-
-    return true;
+    return this.fireGun(angle);
   }
 
   fireGun(angle) {
@@ -487,9 +321,10 @@ export class Player {
     const op = OPERATORS[this.operators[this.activeOpIndex]];
     if (!op) return false;
 
-    const baseDmg = (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
+    const baseDmg = 1.5 * (op.dmgScale ? effectiveValue(this.value) * op.dmgScale : (op.dmg || 8) + effectiveValue(this.value) * 0.3) * (this.dmgBuff + (this.specializationDmgBuff || 0));
     const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
     this.attackCooldown = Math.max(0.15, cd);
+    this.gunCooldown = this.attackCooldown;
 
     if (op.gunType === 'burst') {
       const count = 3;
@@ -555,7 +390,7 @@ export class Player {
       }
     }
     hits.sort((a, b) => a.proj - b.proj);
-    const ricochet = this.hasRelic && this.hasRelic('ricochet');
+    const ricochet = this.hasRelic('ricochet');
     const targets = hits.slice(0, (ricochet ? 2 : 1) + (this.gunPierce || 0)).map(h => h.enemy);
     let beamEndX = muzzleX + Math.cos(angle) * range;
     let beamEndY = muzzleY + Math.sin(angle) * range;
@@ -570,7 +405,7 @@ export class Player {
     for (const target of targets) {
       this.hitCounter++;
       let finalDmg = dmg;
-      const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
+      const carried = this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
       const isCrit = carried || rng() < 0.15;
       if (isCrit) finalDmg *= 2.0;
 
@@ -609,6 +444,28 @@ export class Player {
           const splitDmg = dmg * 0.6;
           best.takeDamage(splitDmg, this);
           state.particles.push(new LaserTracer(t.x, t.y, best.x, best.y, 'rgba(124,77,255,0.7)', 2));
+        }
+      }
+    }
+
+    if (this.hasRelic('operatorEcho')) {
+      const echoOp = OPERATORS[this.operators[this.activeOpIndex]];
+      if (echoOp) {
+        for (const target of targets) {
+          if (target.dead) continue;
+          if (echoOp.symbol === '×') {
+            target.takeDamage(dmg * 0.5, this);
+          } else if (echoOp.symbol === '−') {
+            const pullAngle = Math.atan2(this.y - target.y, this.x - target.x);
+            target.x += Math.cos(pullAngle) * 60;
+            target.y += Math.sin(pullAngle) * 60;
+          } else if (echoOp.symbol === '÷') {
+            target.takeDamage(dmg * 0.3, this);
+          } else if (echoOp.symbol === '+') {
+            const kbAngle = Math.atan2(target.y - this.y, target.x - this.x);
+            target.x += Math.cos(kbAngle) * 40;
+            target.y += Math.sin(kbAngle) * 40;
+          }
         }
       }
     }
@@ -657,6 +514,7 @@ export class Player {
     if (op.symbol === '=') {
       const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0003, 0.03);
       this.attackCooldown = Math.max(0.3, cd);
+      this.gunCooldown = this.attackCooldown;
       this.parryWindow = (op.parryWindowMs || 180) / 1000;
       state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '⚡', '#888', this.parryWindow, null, 18));
       playOperatorEq();
@@ -665,6 +523,7 @@ export class Player {
 
     const cd = (op.cooldown / 1000) - (this.attackCooldownReduction || 0) - Math.min(this.value * 0.0005, 0.05);
     this.attackCooldown = Math.max(0.15, cd);
+    this.gunCooldown = this.attackCooldown;
     this.attackDuration = 0.2;
     this.attackAngle = angle;
     this.slashAngle = angle;
@@ -705,7 +564,7 @@ export class Player {
     const arcRad = (op.arc || 90) * (Math.PI / 180) * 0.5;
     const effectiveRadius = this.slashRadius * (1 + (this.slashRadiusBonus || 0));
 
-    for (const enemy of state.enemies) {
+    for (const enemy of [...state.enemies]) {
       if (this.hitEnemies.has(enemy)) continue;
       const d = dist({ x: cx, y: cy }, enemy);
       if (d < effectiveRadius + enemy.size * 0.5) {
@@ -781,7 +640,7 @@ export class Player {
 
     if (this.overflowActive) dmg *= 2;
 
-    if (this.hasRelic && this.hasRelic('momentum')) {
+    if (this.hasRelic('momentum')) {
       if (this.momentumEnemy === enemy && this.momentumTimer > 0) {
         this.momentumStacks = Math.min(this.momentumStacks + 1, 5);
       } else {
@@ -793,7 +652,7 @@ export class Player {
     }
 
     this.hitCounter++;
-    const carried = this.hasRelic && this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
+    const carried = this.hasRelic('carriedRemainder') && this.hitCounter % 10 === 0;
     if (carried) {
       dmg *= 2.5;
       state.floatingTexts.push(new FloatingText(enemy.x, enemy.y - 30, 'CARRIED!', '#b14cff', 0.6, null, 18));
@@ -842,7 +701,7 @@ export class Player {
   dash() {
     if (this.dashCooldown > 0 || this.dashTimer > 0) return;
     this.dashCooldown = 1.2;
-    this.dashTimer = 0.18;
+    this.dashTimer = 0.115;
 
     const keys = window.keys || {};
     let dx = 0, dy = 0;
@@ -860,7 +719,7 @@ export class Player {
     this.dashDir = { x: Math.cos(angle), y: Math.sin(angle) };
     playDash();
     this.dashing = true;
-    this.invincible = 0.35;
+    this.invincible = this.dashIframe ? 0.25 : 0.1;
 
     let closeEnemy = null;
     for (const enemy of state.enemies) {
@@ -929,6 +788,7 @@ export class Player {
   }
 
   swapOperator() {
+    if (this.operators.length === 0) return;
     this.activeOpIndex = (this.activeOpIndex + 1) % this.operators.length;
     const op = OPERATORS[this.operators[this.activeOpIndex]];
     if (op) {
@@ -951,7 +811,7 @@ export class Player {
       this.infinityMeter = 0;
       for (const e of state.enemies) {
         const d = Math.hypot(e.x - this.x, e.y - this.y);
-        if (d < 300) e.takeDamage(50 + this.value * 2, this);
+        if (d < 200) e.takeDamage(30 + Math.min(this.value, 200) * 0.8, this);
       }
       state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '∞ INFINITY BURST', '#7c4dff', 1.5, null, 36));
       state.screenShake = 8;
@@ -1002,12 +862,7 @@ export class Player {
       return;
     }
 
-    if (this.hasRelic('roundingError') && rng() < 0.05) {
-      state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '≈ MISS', '#999', 0.5, null, 14));
-      return;
-    }
-
-    if (this.hasRelic && this.hasRelic('contradictionResolved') && this.contradictionArmed && dmg > 0) {
+    if (this.hasRelic('contradictionResolved') && this.contradictionArmed && dmg > 0) {
       this.contradictionArmed = false;
       this.noDamageTimer = 0;
       const novaDmg = 0.2 * this.maxHp;
@@ -1071,7 +926,7 @@ export class Player {
       ));
     }
     if (this.hp <= 0) {
-      if (this.hasRelic && this.hasRelic('offByOne') && this.offByOneAvailable) {
+      if (this.hasRelic('offByOne') && this.offByOneAvailable) {
         this.hp = 1;
         this.offByOneAvailable = false;
         this.relicVFX('#00e5ff');
