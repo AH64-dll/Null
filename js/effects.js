@@ -67,7 +67,15 @@ export class AbsorbParticle {
     const dx = this.target.x - this.x;
     const dy = this.target.y - this.y;
     const d = Math.hypot(dx, dy);
-    if (d > 1) { const speed = rand(4, 8); this.x += (dx / d) * speed; this.y += (dy / d) * speed; }
+    if (d > 1) {
+      const speed = rand(4, 8);
+      // Add perpendicular spiral component
+      const perpX = -dy / d;
+      const perpY = dx / d;
+      const spiralStr = Math.min(d * 0.08, 3);
+      this.x += (dx / d) * speed + perpX * spiralStr;
+      this.y += (dy / d) * speed + perpY * spiralStr;
+    }
     this.size *= 0.97; this.life -= dt;
     if (this.life <= 0) this.alive = false;
   }
@@ -97,12 +105,22 @@ export class SlashTrail {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
     ctx.globalAlpha = alpha;
+    // Outer glow
     ctx.beginPath();
     ctx.arc(0, 0, this.radius, -this.arc / 2, this.arc / 2);
-    ctx.lineWidth = 12 * alpha;
+    ctx.lineWidth = 16 * alpha;
     ctx.strokeStyle = this.color;
-    ctx.shadowBlur = 15;
+    ctx.shadowBlur = 20;
     ctx.shadowColor = this.color;
+    ctx.globalAlpha = alpha * 0.4;
+    ctx.stroke();
+    // Inner core
+    ctx.beginPath();
+    ctx.arc(0, 0, this.radius, -this.arc / 2, this.arc / 2);
+    ctx.lineWidth = 3 * alpha;
+    ctx.strokeStyle = '#fff';
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.shadowBlur = 0;
     ctx.stroke();
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -125,13 +143,24 @@ export class LaserTracer {
     const alpha = clamp(this.life / this.maxLife, 0, 1);
     ctx.save();
     ctx.globalAlpha = alpha;
+    // Outer glow
     ctx.beginPath();
     ctx.moveTo(this.x1, this.y1);
     ctx.lineTo(this.x2, this.y2);
-    ctx.lineWidth = this.width * alpha;
+    ctx.lineWidth = (this.width + 4) * alpha;
     ctx.strokeStyle = this.color;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 12;
     ctx.shadowColor = this.color;
+    ctx.globalAlpha = alpha * 0.3;
+    ctx.stroke();
+    // Inner core
+    ctx.beginPath();
+    ctx.moveTo(this.x1, this.y1);
+    ctx.lineTo(this.x2, this.y2);
+    ctx.lineWidth = Math.max(1, this.width * 0.4 * alpha);
+    ctx.strokeStyle = '#fff';
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.shadowBlur = 0;
     ctx.stroke();
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -439,6 +468,15 @@ export class BombProjectile {
     this.alive = false;
     state.hitstop = 0.08;
     state.screenShake = Math.min(state.screenShake + 2, 5);
+    const radius = 120;
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - this.x, e.y - this.y);
+      if (d < radius + (e.size || 10) * 0.5) {
+        e.takeDamage(this.damage, state.player);
+        state.floatingTexts.push(new FloatingText(e.x, e.y, String(Math.floor(this.damage)), '#c44', 0.6, null, 18, false));
+      }
+    }
     for (let i = 0; i < 15; i++) {
       const a = rand(0, Math.PI * 2);
       state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(4, 10), Math.sin(a) * rand(4, 10), rand(3, 6), '#844', rand(0.3, 0.6)));
@@ -450,15 +488,20 @@ export class BombProjectile {
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.radius + 4 + pulse * 3, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#844';
+    ctx.fillStyle = '#333';
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#622';
-    ctx.font = `${8 * (state.textScale || 1)}px "Times New Roman", serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('💣', this.x, this.y);
+    ctx.strokeStyle = '#555';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(this.x, this.y - this.radius);
+    ctx.quadraticCurveTo(this.x + 3, this.y - this.radius - 4, this.x + 6, this.y - this.radius - 2);
+    ctx.stroke();
+    ctx.fillStyle = pulse > 0.5 ? '#b8953a' : '#8a263e';
+    ctx.beginPath();
+    ctx.arc(this.x + 6, this.y - this.radius - 2, 2, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 

@@ -54,6 +54,7 @@ export class Boss {
 
   takeDamage(dmg, playerRef) {
     if (this.dead) return false;
+    playerRef = playerRef || state.player;
     const bossWave = this.wave - (this.wave % 5) || 5;
     if (bossWave === 25 && this.undefinedInvulnTimer <= 0) {
       const val = Math.floor(playerRef ? playerRef.value : 0);
@@ -80,8 +81,14 @@ export class Boss {
 
   die(playerRef) {
     if (this.dead) return;
+    playerRef = playerRef || state.player;
     this.dead = true;
-    state.bossActive = false;
+    
+    const remainingBosses = state.enemies.filter(e => e instanceof Boss && !e.dead && e !== this);
+    if (remainingBosses.length === 0) {
+      state.bossActive = false;
+    }
+    
     state.bossesDefeated = (state.bossesDefeated || 0) + 1;
     state.screenShake = 10;
     state.flashAlpha = 0.6;
@@ -193,7 +200,7 @@ export class Boss {
     }
 
     if (bossWave === 10) {
-      if (d < 150 && player.value > 0) {
+      if (d < 150 && player.value > 0 && !(player.invincible > 0)) {
         const drainAmt = 1.5 * dt;
         player.value = Math.max(0, player.value - drainAmt);
         for (let i = 0; i < 3; i++) {
@@ -257,7 +264,7 @@ export class Boss {
     if (finalD < this.size * 0.4 + player.size * 0.3) {
       if (!(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         if (bossWave === 10) {
-          if (player.value > 0) player.value = Math.max(0, player.value - this.damage * 0.5);
+          if (player.value > 0 && !(player.invincible > 0)) player.value = Math.max(0, player.value - this.damage * 0.5);
         } else {
           player.takeDamage(this.damage * (this.charging ? 2 : 0.5));
         }

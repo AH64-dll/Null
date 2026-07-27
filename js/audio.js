@@ -1,6 +1,7 @@
 let audioCtx = null;
 const activeVoices = [];
 const MAX_VOICES = 16;
+import { state } from './state.js';
 
 export function initAudio() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -43,7 +44,8 @@ function playTone(freq, duration, type, volume) {
 export function playSlash() { playTone(800, 0.06, 'square', 0.04); playTone(1200, 0.04, 'sawtooth', 0.02); }
 export function playHit() { playTone(200, 0.1, 'square', 0.06); }
 export function playKill(value) {
-  const baseFreq = 400 + Math.min((value || 0) * 2, 800);
+  const comboBoost = state ? Math.min((state.combo || 0) * 0.02, 0.5) : 0;
+  const baseFreq = 400 + Math.min((value || 0) * 2, 800) + comboBoost * 200;
   playTone(baseFreq, 0.08, 'square', 0.05);
   setTimeout(() => playTone(baseFreq * 1.5, 0.1, 'sine', 0.04), 50);
 }
@@ -59,6 +61,18 @@ export function playGun() { playTone(950, 0.04, 'sawtooth', 0.04); playTone(450,
 export function playPerfectDodge() { playTone(1200, 0.2, 'sine', 0.08); setTimeout(() => playTone(600, 0.3, 'sine', 0.06), 80); }
 export function playOperatorEq() { playTone(600, 0.08, 'sine', 0.05); setTimeout(() => playTone(900, 0.06, 'square', 0.03), 40); }
 export function playCounter() { playTone(150, 0.25, 'sawtooth', 0.09); setTimeout(() => playTone(880, 0.15, 'square', 0.07), 50); }
+
+export function playWaveComplete() {
+  playTone(523, 0.1, 'sine', 0.05);
+  setTimeout(() => playTone(659, 0.1, 'sine', 0.05), 100);
+  setTimeout(() => playTone(784, 0.15, 'sine', 0.06), 200);
+  setTimeout(() => playTone(1047, 0.25, 'sine', 0.04), 300);
+}
+
+export function playHeartbeat() {
+  playTone(50, 0.15, 'sine', 0.12);
+  setTimeout(() => playTone(45, 0.12, 'sine', 0.08), 180);
+}
 
 export function playHitConfirm(weight = 1) {
   const freq = 200 - weight * 50;

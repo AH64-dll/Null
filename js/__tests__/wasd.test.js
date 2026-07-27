@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Player } from '../player.js';
 import { state } from '../state.js';
+import '../main.js';
 
 describe('WASD Movement', () => {
   let player;

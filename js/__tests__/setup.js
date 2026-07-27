@@ -46,7 +46,7 @@ window.localStorage = {
  'buff-indicators', 'operator-indicator', 'relic-tray',
  'player-value', 'wave-display', 'enemy-count', 'player-hp', 'score',
  'final-score', 'final-value', 'final-kills', 'final-wave', 'final-build',
- 'high-score', 'epilogue-text', 'choice-cards', 'best-wave-display',
+ 'high-score', 'epilogue-text', 'choice-header', 'choice-cards', 'best-wave-display',
  'character-cards', 'codex-entries', 'achievement-list',
  'daily-seed-display', 'achievements-viewer', 'character-select',
  'codex-viewer'
