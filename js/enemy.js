@@ -112,6 +112,18 @@ export class Enemy {
       this.speed = 0.91 + Math.min(value * 0.026, 1.56);
       this.size = 36 + Math.min(value * 0.7, 45);
       this.isElite = true;
+    } else if (this.type === 'kMelee') {
+      this.hp = value * 1.2 + 4;
+      this.speed = 1.6 + Math.min(value * 0.03, 2.2);
+      this.size = 20 + Math.min(value * 0.3, 22);
+      this.meleeTimer = 0;
+      this.meleeCooldown = 0.8;
+    } else if (this.type === 'kRanged') {
+      this.hp = value * 1.8 + 3;
+      this.speed = 0.6 + Math.min(value * 0.018, 1.0);
+      this.size = 22 + Math.min(value * 0.4, 25);
+      this.shootTimer = 1.0 + rand(0, 1);
+      this.preferredDist = 220 + rand(0, 120);
     } else {
       this.hp = value * 2 + 5;
       this.speed = 0.65 + Math.min(value * 0.026, 1.95);
@@ -157,6 +169,8 @@ export class Enemy {
     this.hitFlash = 0;
     this.flashTimer = 0;
     this.dead = false;
+    this.spawnTimer = 0.3;
+    this.damageFlash = 0;
     this.dissolveTimer = 0;
     this.approachTimer = 0;
     this.displayNumber = this.generateDisplayNumber();
@@ -186,6 +200,7 @@ export class Enemy {
 
   takeDamage(dmg, playerRef) {
     if (this.dead) return false;
+    playerRef = playerRef || state.player;
 
     if (this.type === 'prime') {
       if (this.vulnerableTimer > 0) {
@@ -241,6 +256,7 @@ export class Enemy {
     this.hp -= dmg;
     this.hitFlash = 0.3;
     this.flashTimer = 0.1;
+    this.damageFlash = 0.08;
     state.hitstop = 0.03;
 
     if (this.origType === 'fraction' && this.hp <= this.maxHp * this.splitThreshold && this.hp > 0 && !this.fractionTriggered) {
@@ -279,6 +295,7 @@ export class Enemy {
 
   die(playerRef) {
     if (this.dead) return;
+    playerRef = playerRef || state.player;
 
     const shakeVal = SHAKE_MAP[this.origType] || 1;
     state.screenShake = Math.min(this.value * 0.05 * shakeVal, 3);
@@ -473,6 +490,8 @@ export class Enemy {
     }
     this.hitFlash = Math.max(0, this.hitFlash - dt);
     if (this.flashTimer > 0) this.flashTimer -= dt;
+    if (this.spawnTimer > 0) this.spawnTimer -= dt;
+    if (this.damageFlash > 0) this.damageFlash -= dt;
     this.wobble += dt * 2;
     this.approachTimer += dt;
 
@@ -662,6 +681,43 @@ export class Enemy {
         }
         this.angle += dt * 0.5;
       }
+    } else if (this.type === 'kMelee') {
+      this.meleeCooldown -= dt;
+      if (this.meleeTimer > 0) this.meleeTimer -= dt;
+      if (d > 0) {
+        this.x += (dx / d) * this.speed;
+        this.y += (dy / d) * this.speed;
+      }
+      this.angle += dt * 0.5;
+      const reach = this.size + player.size * 0.5 + 6;
+      if (d < reach) {
+        if (this.meleeCooldown <= 0) {
+          this.meleeTimer = 0.18;
+          player.takeDamage(this.damage * 0.4);
+          this.meleeCooldown = 0.8;
+          const pushA = Math.atan2(dy, dx);
+          this.x -= Math.cos(pushA) * 6;
+          this.y -= Math.sin(pushA) * 6;
+        }
+      }
+    } else if (this.type === 'kRanged') {
+      this.shootTimer -= dt;
+      if (d > 0) {
+        if (d > this.preferredDist) {
+          this.x += (dx / d) * this.speed * 0.8;
+          this.y += (dy / d) * this.speed * 0.8;
+        } else if (d < this.preferredDist * 0.5) {
+          this.x -= (dx / d) * this.speed * 0.6;
+          this.y -= (dy / d) * this.speed * 0.6;
+        }
+        this.angle = Math.atan2(dy, dx);
+      }
+      if (this.shootTimer <= 0 && d < 500) {
+        const angle = Math.atan2(player.y - this.y, player.x - this.x);
+        state.projectiles.push(new EnemyProjectile(this.x, this.y, angle, this.value));
+        this.shootTimer = this.shootInterval || 1.8;
+      }
+      this.angle += dt * 0.3;
     } else {
       if (d > 0) {
         this.x += (dx / d) * this.speed;
@@ -737,6 +793,23 @@ export class Enemy {
     if (this.dead) return;
     ctx.save();
     ctx.translate(this.x, this.y);
+
+    if (this.spawnTimer > 0) {
+      const spawnProgress = 1 - (this.spawnTimer / 0.3);
+      ctx.globalAlpha = spawnProgress;
+      const spawnScale = 0.5 + spawnProgress * 0.5;
+      ctx.scale(spawnScale, spawnScale);
+    }
+
+    if (this.type === 'elite') {
+      const eliteGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
+      eliteGrad.addColorStop(0, 'rgba(180, 150, 50, 0.12)');
+      eliteGrad.addColorStop(1, 'rgba(180, 150, 50, 0)');
+      ctx.fillStyle = eliteGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (this.hitFlash > 0) ctx.globalAlpha = 0.5;
 
@@ -882,6 +955,41 @@ export class Enemy {
       ctx.beginPath();
       ctx.arc(0, 0, bgSize + 5, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (this.type === 'kMelee') {
+      // Jagged double ring + crosshair tick to signal a sword enemy (dark, no new palette).
+      ctx.strokeStyle = 'rgba(0,0,0,0.10)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 8, 0, Math.PI * 2);
+      ctx.stroke();
+      const tick = 3 + (this.meleeTimer > 0 ? 3 : 0);
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -(bgSize + 8));
+      ctx.lineTo(0, -(bgSize + 8 - tick));
+      ctx.moveTo(bgSize + 8, 0);
+      ctx.lineTo(bgSize + 8 - tick, 0);
+      ctx.stroke();
+    } else if (this.type === 'kRanged') {
+      // Subtle always-on sight ring + tick to signal a gunner (dark palette only).
+      ctx.strokeStyle = 'rgba(0,0,0,0.07)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.20)';
+      ctx.lineWidth = 1;
+      const sight = bgSize + 5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(this.angle) * sight, Math.sin(this.angle) * sight);
+      ctx.lineTo(Math.cos(this.angle) * (sight + 4), Math.sin(this.angle) * (sight + 4));
+      ctx.stroke();
     }
 
     if (this.anomaly) {
@@ -955,6 +1063,13 @@ export class Enemy {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = this.hitFlash > 0 ? '#c44' : '#333';
     ctx.fillText(this.displayNumber, 0, 1);
+
+    if (this.damageFlash > 0) {
+      ctx.globalAlpha = this.damageFlash / 0.08 * 0.6;
+      ctx.fillStyle = '#fff';
+      ctx.fillText(this.displayNumber, 0, 1);
+      ctx.globalAlpha = 1;
+    }
 
     ctx.fillStyle = '#999';
     ctx.font = `${fontSize * 0.4 * (state.textScale || 1)}px "Times New Roman", serif`;

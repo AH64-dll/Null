@@ -26,7 +26,7 @@ export function getDamageMult() {
 
 export function pickEnemyType(wave) {
   const types = ['normal'];
-  if (wave >= 1) types.push('fast', 'tank', 'shooter', 'splitter');
+  if (wave >= 1) types.push('fast', 'tank', 'shooter', 'splitter', 'kMelee', 'kRanged');
   if (wave >= 3) types.push('shield', 'explosive');
   if (wave >= 5) { types.push('fraction', 'dasher', 'elite'); }
   if (wave >= 6) types.push('bomber');
@@ -44,7 +44,7 @@ export function pickEnemyType(wave) {
     normal: 30, fast: 15, tank: 15, shooter: 10, splitter: 8,
     shield: 8, explosive: 6, dasher: 6, bomber: 5, negative: 5,
     imaginary: 5, prime: 5, exponent: 3, infinity: 1, fraction: 3, elite: 2,
-    voidcaller: 4,
+    voidcaller: 4, kMelee: 14, kRanged: 12,
   };
   const pool = types.filter(t => weights[t]);
   const total = pool.reduce((s, t) => s + weights[t], 0);
