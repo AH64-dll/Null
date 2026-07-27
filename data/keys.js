@@ -5,8 +5,8 @@ export const DEFAULT_KEYS = {
   moveRight: ['d', 'arrowright'],
   gun: ['mouse1'],
   sword: ['mouse2'],
-  dash: [' '],
-  jump: ['shift'],
+  dash: ['shift'],
+  jump: [' '],
 };
 
 export const KEY_LABELS = {

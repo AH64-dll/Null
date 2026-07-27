@@ -535,8 +535,8 @@ const DEFAULT_KEYS = {
   moveRight: ['d', 'arrowright'],
   gun: ['mouse1'],
   sword: ['mouse2'],
-  dash: [' '],
-  jump: ['shift'],
+  dash: ['shift'],
+  jump: [' '],
 };
 
 const KEY_LABELS = {
@@ -5433,7 +5433,7 @@ function showEpilogue() {
 // === js/main.js ===
 
 window.keys = {};
-let keyBindings = JSON.parse(localStorage.getItem('nz_keys'));
+let keyBindings = JSON.parse(localStorage.getItem('nz_keys_v2'));
 if (!keyBindings) {
   keyBindings = {};
   for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
@@ -6169,7 +6169,7 @@ function startKeyCapture(e) {
       btn.textContent = 'mouse' + (ev.button + 1);
       btn.classList.remove('capturing');
       keyBindings[action][idx] = 'mouse' + (ev.button + 1);
-      localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+      localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
       document.removeEventListener('keydown', handler);
       document.removeEventListener('mousedown', handler);
       return;
@@ -6177,7 +6177,7 @@ function startKeyCapture(e) {
     btn.textContent = key || 'mouse' + ev.button;
     btn.classList.remove('capturing');
     keyBindings[action][idx] = key;
-    localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+    localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
     document.removeEventListener('keydown', handler);
     document.removeEventListener('mousedown', handler);
   };
@@ -6198,7 +6198,7 @@ safeAddListener('reset-keys-btn', 'click', () => {
   for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
     keyBindings[action] = [...keys];
   }
-  localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+  localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
   buildKeyBindingsUI();
 });
 

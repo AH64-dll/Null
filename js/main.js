@@ -13,7 +13,7 @@ import { Camera } from './camera.js';
 import { DEFAULT_KEYS, KEY_LABELS } from '../data/keys.js';
 
 window.keys = {};
-let keyBindings = JSON.parse(localStorage.getItem('nz_keys'));
+let keyBindings = JSON.parse(localStorage.getItem('nz_keys_v2'));
 if (!keyBindings) {
   keyBindings = {};
   for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
@@ -749,7 +749,7 @@ function startKeyCapture(e) {
       btn.textContent = 'mouse' + (ev.button + 1);
       btn.classList.remove('capturing');
       keyBindings[action][idx] = 'mouse' + (ev.button + 1);
-      localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+      localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
       document.removeEventListener('keydown', handler);
       document.removeEventListener('mousedown', handler);
       return;
@@ -757,7 +757,7 @@ function startKeyCapture(e) {
     btn.textContent = key || 'mouse' + ev.button;
     btn.classList.remove('capturing');
     keyBindings[action][idx] = key;
-    localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+    localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
     document.removeEventListener('keydown', handler);
     document.removeEventListener('mousedown', handler);
   };
@@ -778,7 +778,7 @@ safeAddListener('reset-keys-btn', 'click', () => {
   for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
     keyBindings[action] = [...keys];
   }
-  localStorage.setItem('nz_keys', JSON.stringify(keyBindings));
+  localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
   buildKeyBindingsUI();
 });
 
