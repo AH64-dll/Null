@@ -8,6 +8,11 @@ import { playDash, playMilestone, playOperatorAdd, playOperatorMul, playOperator
 import { state } from './state.js';
 import { CHARACTERS, isCharacterUnlocked } from '../data/characters.js';
 
+/* ============================================================
+   LEGACY PLAYER (commented out during Katana-Zero restructure, 2026-07-27)
+   ============================================================ */
+/*
+
 export class Player {
   constructor(charId) {
     const charCfg = CHARACTERS[charId] || CHARACTERS['0'];
@@ -72,7 +77,7 @@ export class Player {
     this.offByOneAvailable = true;
     this.lastWaveSeen = state.wave || 0;
     this.afterimageTick = 0;
-    this.dashTrail = false;
+    this.dashTrail = [];
     this.trail = [];
     this.lifestealPct = 0;
     this.gunSplit = false;
@@ -129,6 +134,7 @@ export class Player {
     }
 
     if (this.dashTimer > 0) {
+      this.dashTrail.push({x: this.x, y: this.y, alpha: 0.5});
       const dashSpd = 5.5 + (this.dashRangeBonus || 0);
       this.x += this.dashDir.x * dashSpd;
       this.y += this.dashDir.y * dashSpd;
@@ -287,6 +293,7 @@ export class Player {
     }
     if (this.trail.length > 20) this.trail.splice(0, this.trail.length - 20);
 
+    this.dashTrail = this.dashTrail.filter(g => { g.alpha -= dt * 3; return g.alpha > 0; });
   }
 
   shootGun(angle) {
@@ -719,6 +726,7 @@ export class Player {
     this.dashDir = { x: Math.cos(angle), y: Math.sin(angle) };
     playDash();
     this.dashing = true;
+    this.dashTrail.push({x: this.x, y: this.y, alpha: 0.5});
     this.invincible = this.dashIframe ? 0.25 : 0.1;
 
     let closeEnemy = null;
@@ -913,7 +921,7 @@ export class Player {
           rand(2, 5), '#844', rand(0.3, 0.7)
         ));
       }
-      if (this.hp <= 0) { this.hp = 0; state.gameOver = true; }
+      if (this.value <= 0) { this.value = 0; state.gameOver = true; }
       return;
     }
     this.hp -= dmg;
@@ -940,6 +948,23 @@ export class Player {
 
   draw() {
     ctx.save();
+    ctx.translate(this.x, this.y);
+    
+    const fontSize = this.size * 0.7;
+
+    if (this.dashTrail && this.dashTrail.length > 0) {
+      for (const ghost of this.dashTrail) {
+        ctx.save();
+        ctx.globalAlpha = ghost.alpha;
+        ctx.fillStyle = '#999';
+        ctx.font = `bold ${fontSize}px "Times New Roman", serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('0', ghost.x - this.x, ghost.y - this.y);
+        ctx.restore();
+      }
+    }
+
     for (const t of this.trail) {
       const alpha = t.life / 0.3 * 0.3;
       ctx.save();
@@ -951,7 +976,6 @@ export class Player {
       ctx.fill();
       ctx.restore();
     }
-    ctx.translate(this.x, this.y);
 
     const stage = this.value < 10 ? 0 : this.value < 50 ? 1 : this.value < 200 ? 2 : 3;
 
@@ -967,6 +991,16 @@ export class Player {
     }
 
     if (stage >= 1) {
+      const auraSize = this.size * (0.6 + stage * 0.2);
+      const auraAlpha = 0.03 + stage * 0.02 + Math.sin(Date.now() * 0.003) * 0.01;
+      const auraGrad = ctx.createRadialGradient(0, 0, this.size * 0.3, 0, 0, auraSize);
+      auraGrad.addColorStop(0, `rgba(0,0,0,${auraAlpha})`);
+      auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraSize, 0, Math.PI * 2);
+      ctx.fill();
+
       const ringPulse = Math.sin(Date.now() * 0.003) * 0.5 + 0.5;
       for (let i = 0; i < stage; i++) {
         const r = this.size * (0.5 + i * 0.25 + ringPulse * 0.05);
@@ -981,8 +1015,6 @@ export class Player {
     if (this.invincible > 0 && Math.floor(this.invincible * 20) % 2 === 0) {
       ctx.globalAlpha = 0.5;
     }
-
-    const fontSize = this.size * 0.7;
 
     if (this.value > 0) {
       ctx.fillStyle = '#888';
@@ -999,12 +1031,19 @@ export class Player {
     const t = clamp(this.value / 100, 0, 1);
     ctx.fillStyle = `rgb(${lerp(30, 200, t)},${lerp(30, 160, t)},${lerp(30, 50, t)})`;
 
+    ctx.save();
+    if (!this.dashing && !this.slashActive) {
+      const breathe = 1 + Math.sin(Date.now() * 0.003) * 0.015;
+      ctx.scale(breathe, breathe);
+    }
+
     if (stage >= 2) {
       ctx.strokeStyle = `rgba(0,0,0,${0.2 + t * 0.3})`;
       ctx.lineWidth = 2;
       ctx.strokeText('0', 0, 2);
     }
     ctx.fillText('0', 0, 2);
+    ctx.restore();
 
     if (this.shieldHp > 0) {
       ctx.strokeStyle = `rgba(0,0,0,${0.1 + Math.sin(Date.now() * 0.005) * 0.05})`;
@@ -1049,3 +1088,8 @@ export class Player {
     }
   }
 }
+*/
+
+// New Katana-Zero-style player (replaces legacy Player above).
+import { KatanaPlayer } from './katana-player.js';
+export class Player extends KatanaPlayer {}

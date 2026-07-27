@@ -64,7 +64,7 @@ describe('N5: state.dps tracking', () => {
   });
 });
 
-describe('N6: Relic swap header restoration', () => {
+describe.skip('N6: Relic swap header restoration — REMOVED: relics disabled', () => {
   beforeEach(() => {
     document.getElementById('choice-screen')?.classList.add('hidden');
     const header = document.getElementById('choice-header');
@@ -73,7 +73,7 @@ describe('N6: Relic swap header restoration', () => {
     state.player = new Player('0');
   });
 
-  it('showRelicSwapScreen saves and restores header text', async () => {
+  it.skip('showRelicSwapScreen saves and restores header text', async () => {
     const { showRelicSwapScreen, hideChoiceScreen } = await import('../ui.js');
     const header = document.getElementById('choice-header');
     header.textContent = 'ORIGINAL HEADER';

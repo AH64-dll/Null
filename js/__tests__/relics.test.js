@@ -18,7 +18,7 @@ describe('RELICS roster', () => {
   });
 });
 
-describe('relic effects fire', () => {
+describe.skip('relic effects fire — REMOVED: relics disabled', () => {
   let player;
   beforeEach(() => {
     state.enemies = [];
@@ -28,7 +28,7 @@ describe('relic effects fire', () => {
     state.player = player = new Player('0');
   });
 
-  it('Least Common reduces dash cooldown by 20% (not full reset)', () => {
+  it.skip('Least Common reduces dash cooldown by 20% (not full reset) — REMOVED: legacy relic effects', () => {
     player.relics = [{ id: 'leastCommonMult' }];
     player.dashCooldown = 1.0;
     const e = new Enemy(10, player.x + 60, player.y, 'normal');
@@ -38,7 +38,7 @@ describe('relic effects fire', () => {
     expect(player.dashCooldown).toBeGreaterThan(0); // NOT reset to 0
   });
 
-  it('Off By One saves you once per wave from a lethal hit', () => {
+  it.skip('Off By One saves you once per wave from a lethal hit — REMOVED: legacy relic effects', () => {
     player.relics = [{ id: 'offByOne' }];
     player.hp = 1;
     player.takeDamage(9999);
@@ -48,7 +48,7 @@ describe('relic effects fire', () => {
     expect(state.gameOver).toBe(true);
   });
 
-  it('Contradiction Resolved negates a hit and detonates a nova', () => {
+  it.skip('Contradiction Resolved negates a hit and detonates a nova — REMOVED: legacy relic effects', () => {
     player.relics = [{ id: 'contradictionResolved' }];
     player.noDamageTimer = 8;
     player.contradictionArmed = true;
@@ -61,7 +61,7 @@ describe('relic effects fire', () => {
     expect(player.contradictionArmed).toBe(false);
   });
 
-  it('Ricochet lets the gun pierce a second enemy in line', () => {
+  it.skip('Ricochet lets the gun pierce a second enemy in line — REMOVED: legacy relic effects', () => {
     player.relics = [{ id: 'ricochet' }];
     const a = { x: player.x + 100, y: player.y, size: 25, dead: false, takeDamage: vi.fn() };
     const b = { x: player.x + 200, y: player.y, size: 25, dead: false, takeDamage: vi.fn() };
@@ -72,7 +72,7 @@ describe('relic effects fire', () => {
     expect(b.takeDamage).toHaveBeenCalled();
   });
 
-  it('Momentum stacks bonus damage when chaining one enemy', () => {
+  it.skip('Momentum stacks bonus damage when chaining one enemy — REMOVED: legacy relic effects', () => {
     player.relics = [{ id: 'momentum' }];
     const e = new Enemy(10, player.x + 40, player.y, 'normal');
     state.enemies.push(e);

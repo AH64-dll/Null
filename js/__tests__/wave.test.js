@@ -42,7 +42,7 @@ describe('Wave progression', () => {
     // At wave 5, spawnBoss is called which sets bossActive=true
   });
 
-  it('unlocks multiply operator at wave 3', async () => {
+  it.skip('unlocks multiply operator at wave 3 — REMOVED: operators disabled', async () => {
     const { startWave } = await import('../wave.js');
     state.wave = 0;
     startWave(); // wave 1
@@ -52,21 +52,21 @@ describe('Wave progression', () => {
     expect(state.player.operators).toContain('multiply');
   });
 
-  it('unlocks subtract operator at wave 6', async () => {
+  it.skip('unlocks subtract operator at wave 6 — REMOVED: operators disabled', async () => {
     const { startWave } = await import('../wave.js');
     state.wave = 0;
     for (let i = 0; i < 6; i++) startWave();
     expect(state.player.operators).toContain('subtract');
   });
 
-  it('unlocks divide operator at wave 9', async () => {
+  it.skip('unlocks divide operator at wave 9 — REMOVED: operators disabled', async () => {
     const { startWave } = await import('../wave.js');
     state.wave = 0;
     for (let i = 0; i < 9; i++) startWave();
     expect(state.player.operators).toContain('divide');
   });
 
-  it('unlocks equals operator at wave 12', async () => {
+  it.skip('unlocks equals operator at wave 12 — REMOVED: operators disabled', async () => {
     const { startWave } = await import('../wave.js');
     state.wave = 0;
     for (let i = 0; i < 12; i++) startWave();

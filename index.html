@@ -141,53 +141,83 @@
 
     <!-- Start Screen -->
     <div id="start-screen">
-      <h1>N U L L</h1>
-      <p class="subtitle">The Number Zero</p>
-      <p class="tagline">Absorb. Grow. Dominate.</p>
-      <div class="controls-info">
-        <p><strong>WASD</strong> — Move</p>
-        <p><strong>Left Mouse (LMB)</strong> — Fast Gun Projectile (Ranged)</p>
-        <p><strong>Right Mouse (RMB)</strong> — Stylish Sword Combos & Launchers</p>
-        <p><strong>SPACE</strong> — Dodge (Perfect Dodge triggers Slow-Mo & Counter)</p>
-        <p><strong>Q</strong> — Swap Operator Stance</p>
-        <p><strong>E</strong> — Infinity Burst</p>
-        <p><strong>SHIFT</strong> — Overflow State</p>
+      <div class="title-group">
+        <h1>N U L L</h1>
+        <p class="subtitle">The Number Zero</p>
+        <p class="tagline">Absorb. Grow. Dominate.</p>
       </div>
-      <div id="mode-select">
-        <button class="mode-btn selected" data-mode="normal">NORMAL</button>
-        <button class="mode-btn" data-mode="endless">ENDLESS</button>
-        <button class="mode-btn" data-mode="daily">DAILY</button>
+      <div class="start-main-row">
+        <!-- Left: Controls Column -->
+        <div class="controls-column">
+          <h3>CONTROLS</h3>
+          <div class="controls-info">
+            <p><strong>WASD</strong> — Move</p>
+            <p><strong>Left Mouse (LMB)</strong> — Pistol (Ranged)</p>
+            <p><strong>Right Mouse (RMB)</strong> — Sword (Melee)</p>
+            <p><strong>SPACE</strong> — Dash</p>
+            <p><strong>SHIFT</strong> — Jump (Hop)</p>
+          </div>
+        </div>
+
+        <!-- Right: Settings & Actions Column -->
+        <div class="settings-actions-column">
+          <div class="settings-group">
+            <div id="mode-select">
+              <button class="mode-btn selected" data-mode="normal">NORMAL</button>
+              <button class="mode-btn" data-mode="endless">ENDLESS</button>
+              <button class="mode-btn" data-mode="daily">DAILY</button>
+            </div>
+            <div id="daily-seed-display" class="hidden"></div>
+            
+            <div class="dropdown-row">
+              <label>
+                Text Size:
+                <select id="text-scale">
+                  <option value="1">Normal</option>
+                  <option value="1.25">Large</option>
+                  <option value="1.5">Extra Large</option>
+                </select>
+              </label>
+              <label>
+                Contrast:
+                <select id="colorblind-mode">
+                  <option value="none">Off</option>
+                  <option value="protanopia">Protanopia</option>
+                  <option value="deuteranopia">Deuteranopia</option>
+                  <option value="tritanopia">Tritanopia</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <label id="accessibility-label" style="cursor:pointer;">
+                <input type="checkbox" id="accessibility-toggle"> Reduce motion
+              </label>
+              <button id="show-key-bindings">Remap Keys</button>
+            </div>
+
+            <div id="key-bindings-panel" style="display:none;">
+              <h3 style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #333; padding-bottom:8px; margin:0 0 10px 0; font-size: 14px; font-family:'Times New Roman',serif; letter-spacing:1px;">
+                <span>KEY BINDINGS</span>
+                <div>
+                  <button id="reset-keys-btn" style="font-family:'Times New Roman',serif; font-size:10px; padding:3px 6px; cursor:pointer; background:transparent; border:1px solid #666;">Reset</button>
+                  <button id="close-keys-btn" style="font-family:'Times New Roman',serif; font-size:10px; padding:3px 6px; cursor:pointer; background:transparent; border:1px solid #666; margin-left:4px;">Close</button>
+                </div>
+              </h3>
+              <div id="key-bindings-list"></div>
+            </div>
+          </div>
+
+          <div class="action-buttons">
+            <div class="sub-actions">
+              <button id="choose-char-btn" class="codex-btn">CHOOSE DIGIT</button>
+              <button id="codex-btn" class="codex-btn">CODEX</button>
+              <button id="achievements-btn" class="codex-btn">ACHIEVEMENTS</button>
+            </div>
+            <button id="start-btn">BEGIN</button>
+          </div>
+        </div>
       </div>
-      <div id="daily-seed-display" class="hidden"></div>
-      <label id="accessibility-label" class="codex-btn" style="font-size:12px;cursor:pointer;display:block;margin:4px auto;width:fit-content">
-        <input type="checkbox" id="accessibility-toggle"> Reduce motion / screen effects
-      </label>
-      <label style="font-size:12px;cursor:pointer;display:block;margin:4px auto;width:fit-content">
-        Text size:
-        <select id="text-scale" style="font-size:12px;font-family:'Times New Roman',serif;">
-          <option value="1">Normal</option>
-          <option value="1.25">Large</option>
-          <option value="1.5">Extra Large</option>
-        </select>
-      </label>
-      <label style="font-size:12px;cursor:pointer;display:block;margin:4px auto;width:fit-content">
-        Colorblind mode:
-        <select id="colorblind-mode" style="font-size:12px;font-family:'Times New Roman',serif;">
-          <option value="none">Off</option>
-          <option value="protanopia">Protanopia (red-blind)</option>
-          <option value="deuteranopia">Deuteranopia (green-blind)</option>
-          <option value="tritanopia">Tritanopia (blue-blind)</option>
-        </select>
-      </label>
-      <div id="key-bindings-panel" style="display:none;">
-        <h3>Key Bindings <button id="reset-keys-btn">Reset to Defaults</button></h3>
-        <div id="key-bindings-list"></div>
-      </div>
-      <button id="show-key-bindings">Remap Keys</button>
-      <button id="choose-char-btn" class="codex-btn">CHOOSE DIGIT</button>
-      <button id="start-btn">BEGIN</button>
-      <button id="codex-btn" class="codex-btn">CODEX</button>
-      <button id="achievements-btn" class="codex-btn">ACHIEVEMENTS</button>
     </div>
 
     <div id="achievements-viewer" class="hidden">

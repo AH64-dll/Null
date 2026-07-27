@@ -9,12 +9,32 @@ import { getHpMult } from './enemy.js';
 import { playMilestone } from './audio.js';
 import { state } from './state.js';
 
+let lastDisplayedWave = 0;
+let waveBannerTimer = 0;
+let lastKillCount = 0;
+
 export function updateHUD() {
   const p = state.player;
   const hud = document.getElementById('hud');
   if (hud) {
     if (state.gameRunning && !state.gameOver) {
       hud.classList.remove('hidden');
+      // WORKSTREAM 3: minimal in-game HUD — show ONLY player health.
+      // Hide every other HUD panel/widget during play (kept in DOM for rollback).
+      [
+        'player-stage-badge',
+        'hud-top-center',
+        'hud-top-right',
+        'hud-sub-bar',
+        'hud-bottom-skills',
+        'combo-widget',
+        'perfect-dodge-banner',
+        'player-value',
+        'value-bar-wrapper',
+      ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
     } else {
       hud.classList.add('hidden');
       return;
@@ -22,20 +42,26 @@ export function updateHUD() {
   }
   if (!p) return;
 
-  // 1. Stage Badge & Name
-  const stageElem = document.getElementById('player-stage-badge');
-  if (stageElem) {
-    if (p.value >= 200) stageElem.textContent = 'VOID BREACH — UNLIMITED';
-    else if (p.value >= 50) stageElem.textContent = 'ANOMALY — UNFILED';
-    else if (p.value >= 10) stageElem.textContent = 'CITIZEN — RECORDED';
-    else stageElem.textContent = 'NOTATION — NON-VALUE';
-  }
+  // NOTE: Per-widget HUD logic (stage badge, value/power bar, wave/enemy/score,
+  // telemetry, buffs/operator, bottom skills bar, combo widget, perfect-dodge
+  // banner, relic tray, cooldown radials) is intentionally disabled during play
+  // for the minimal-HUD workstream. Those DOM nodes are hidden above and remain
+  // available for rollback.
 
-  // 2. HP & Shield Bars
+  // 2. HP & Shield Bars (the ONLY HUD shown during play)
   const hpElem = document.getElementById('player-hp');
   if (hpElem) hpElem.textContent = `HP: ${Math.max(0, Math.floor(p.hp))}/${Math.floor(p.maxHp)}`;
   const hpBar = document.getElementById('hp-bar');
   if (hpBar) hpBar.style.width = `${clamp((p.hp / p.maxHp) * 100, 0, 100)}%`;
+
+  const hpContainer = document.getElementById('hp-bar-container');
+  if (hpContainer) {
+    if (p.hp / p.maxHp < 0.3) {
+      hpContainer.classList.add('low-hp');
+    } else {
+      hpContainer.classList.remove('low-hp');
+    }
+  }
 
   const shieldBar = document.getElementById('shield-bar');
   if (shieldBar) {
@@ -46,144 +72,8 @@ export function updateHUD() {
     }
   }
 
-  // 3. Value & Power Level
-  const valElem = document.getElementById('player-value');
-  if (valElem) valElem.textContent = `VALUE: ${Math.floor(p.value)}`;
-  const valBar = document.getElementById('value-bar');
-  if (valBar) {
-    let nextThreshold = 10;
-    if (p.value >= 200) nextThreshold = 1000;
-    else if (p.value >= 50) nextThreshold = 200;
-    else if (p.value >= 10) nextThreshold = 50;
-    valBar.style.width = `${clamp((p.value / nextThreshold) * 100, 0, 100)}%`;
-  }
-
-  // 4. Wave, Enemies, Score
-  const modeTag = state.gameMode === 'normal' ? '' : ` [${state.gameMode.toUpperCase()}]`;
-  const waveElem = document.getElementById('wave-display');
-  if (waveElem) waveElem.textContent = `WAVE ${state.wave}${modeTag}`;
-  const enemyElem = document.getElementById('enemy-count');
-  if (enemyElem) enemyElem.textContent = state.enemies.length;
-  const scoreElem = document.getElementById('score');
-  if (scoreElem) scoreElem.textContent = state.score;
-
-  // 5. Telemetry: DPS, Kills, Multiplier, Threat
-  const dpsElem = document.getElementById('dps-counter');
-  if (dpsElem) dpsElem.textContent = (state.dps || 0).toFixed(1);
-  const killElem = document.getElementById('kill-count');
-  if (killElem) killElem.textContent = state.kills || 0;
-  const killCounterK = document.getElementById('kill-counter-k');
-  if (killCounterK) {
-    const tier = Math.floor((state.kills || 0) / 10);
-    const mult = getHpMult();
-    killCounterK.textContent = `K${tier} ×${mult.toFixed(2)}`;
-  }
-
-  const multElem = document.getElementById('multiplier-display');
-  if (multElem) {
-    const totalMult = ((p.dmgBuff || 1) * (p.overflowActive ? 2 : 1)).toFixed(1);
-    multElem.textContent = `×${totalMult}`;
-  }
-
-  const threatElem = document.getElementById('threat-level');
-  if (threatElem) {
-    const threatLvl = Math.min(10, Math.floor(state.wave / 3) + 1);
-    threatElem.textContent = `LVL ${threatLvl}`;
-  }
-
-  // 6. Buffs & Operator Sub-Bar
-  let buffText = '';
-  if (p.dmgBuff > 1) buffText += `×DMG ${p.dmgBuffTimer.toFixed(1)}s `;
-  if (p.speedBuff > 1) buffText += `→SPD ${p.speedBuffTimer.toFixed(1)}s `;
-  if (p.shieldHp > 0) buffText += `⊡SHD ${Math.floor(p.shieldHp)} `;
-  if (p.ledgerDeficit > 0) buffText += `⟐DEFICIT ${p.ledgerDeficit.toFixed(1)}s `;
-  const buffElem = document.getElementById('buff-indicators');
-  if (buffElem) buffElem.textContent = buffText;
-
-  const op = OPERATORS[p.operators[p.activeOpIndex]];
-  const opElem = document.getElementById('operator-indicator');
-  if (opElem && op) {
-    const allOps = p.operators.map((k, i) => i === p.activeOpIndex ? `[${OPERATORS[k].symbol}]` : OPERATORS[k].symbol).join(' ');
-    opElem.textContent = `STANCE: ${allOps}`;
-  }
-
-  // 7. Bottom Skills Bar
-  const gunStatus = document.getElementById('gun-status');
-  if (gunStatus) {
-    if (p.gunCooldown > 0) gunStatus.textContent = `${p.gunCooldown.toFixed(1)}s`;
-    else gunStatus.textContent = 'READY';
-  }
-
-  const swordStatus = document.getElementById('sword-combo-step');
-  if (swordStatus) {
-    const step = (p.swordComboStep || 0) + 1;
-    swordStatus.textContent = `COMBO ${step}/3`;
-  }
-
-  const dodgeStatus = document.getElementById('dodge-status');
-  if (dodgeStatus) {
-    if (p.dashCooldown > 0) dodgeStatus.textContent = `${p.dashCooldown.toFixed(1)}s`;
-    else dodgeStatus.textContent = 'READY';
-  }
-
-  const pdInd = document.getElementById('perfect-dodge-indicator');
-  if (pdInd) {
-    if (p.perfectDodgeWindow > 0 || state.perfectDodgeTimeDilation > 0) {
-      pdInd.classList.remove('hidden');
-    } else {
-      pdInd.classList.add('hidden');
-    }
-  }
-
-  const infinityStatus = document.getElementById('infinity-status');
-  const infinityFill = document.getElementById('infinity-bar-fill');
-  const infinityPct = p.infinityCharged ? 100 : Math.floor((p.infinityMeter / p.infinityMax) * 100);
-  if (infinityStatus) infinityStatus.textContent = p.infinityCharged ? 'READY!' : `${infinityPct}%`;
-  if (infinityFill) infinityFill.style.width = `${infinityPct}%`;
-
-  const overflowStatus = document.getElementById('overflow-status');
-  if (overflowStatus) {
-    if (p.overflowActive) overflowStatus.textContent = `${p.overflowTimer.toFixed(1)}s`;
-    else overflowStatus.textContent = 'READY';
-  }
-
-  // 8. Combo Counter Widget
-  const comboWidget = document.getElementById('combo-widget');
-  const comboNumber = document.getElementById('combo-number');
-  const comboLabel = document.getElementById('combo-label');
-  const comboFill = document.getElementById('combo-timer-fill');
-
-  if (comboWidget) {
-    if (state.combo > 1) {
-      comboWidget.classList.remove('hidden');
-      if (comboNumber) comboNumber.textContent = `${state.combo}×`;
-      if (comboLabel) {
-        if (state.combo >= 50) comboLabel.textContent = 'INFINITY BREACH';
-        else if (state.combo >= 25) comboLabel.textContent = 'HYPER MATRIX';
-        else if (state.combo >= 10) comboLabel.textContent = 'COMBINATORIAL SURGE';
-        else comboLabel.textContent = 'COMBO STREAK';
-      }
-      if (comboFill) {
-        const pct = clamp((state.comboTimer / 3.0) * 100, 0, 100);
-        comboFill.style.width = `${pct}%`;
-      }
-    } else {
-      comboWidget.classList.add('hidden');
-    }
-  }
-
-  // 9. Perfect Dodge Banner
-  const pdBanner = document.getElementById('perfect-dodge-banner');
-  if (pdBanner) {
-    if (state.perfectDodgeTimeDilation > 0) {
-      pdBanner.classList.remove('hidden');
-    } else {
-      pdBanner.classList.add('hidden');
-    }
-  }
-
-  updateRelicTray();
-  updateCooldownRadials(p);
+  // updateRelicTray() and updateCooldownRadials(p) are skipped during play
+  // (relic tray + skills bar are hidden via the list above).
 }
 
 function updateCooldownRadials(p) {
@@ -306,6 +196,8 @@ export function renderCharacterSelect() {
 
 export function showChoiceScreen() {
   if (!state.gameRunning || state.gameOver) return;
+  // Skills/relics/specializations disabled during Katana-Zero restructure.
+  return;
   const screen = document.getElementById('choice-screen');
   const cardsContainer = document.getElementById('choice-cards');
   cardsContainer.innerHTML = '';
@@ -341,8 +233,14 @@ export function showChoiceScreen() {
 }
 
 export function hideChoiceScreen() {
-  document.getElementById('choice-screen').classList.add('hidden');
+  const screen = document.getElementById('choice-screen');
+  if (screen) screen.classList.add('hidden');
   state.specializationChoiceActive = false;
+  const header = document.getElementById('choice-header');
+  if (header && header._origText) {
+    header.textContent = header._origText;
+    delete header._origText;
+  }
 }
 
 export function applyChoice(choice) {
@@ -455,11 +353,14 @@ function equipRelic(p, relic) {
   updateRelicTray();
 }
 
-function showRelicSwapScreen(newRelic) {
+export function showRelicSwapScreen(newRelic) {
   const screen = document.getElementById('choice-screen');
   const header = document.getElementById('choice-header');
   const cardsContainer = document.getElementById('choice-cards');
-  if (header) header.textContent = 'CHOOSE A RELIC TO REPLACE';
+  if (header) {
+    header._origText = header.textContent;
+    header.textContent = 'CHOOSE A RELIC TO REPLACE';
+  }
   cardsContainer.innerHTML = '';
   for (const r of state.player.relics) {
     const card = document.createElement('div');
@@ -482,6 +383,8 @@ function showRelicSwapScreen(newRelic) {
 
 export function showSpecializationChoiceScreen(milestone) {
   if (!state.gameRunning || state.gameOver) return;
+  // Specializations disabled during Katana-Zero restructure.
+  return;
   state.specializationChoiceActive = true;
   const screen = document.getElementById('choice-screen');
   const header = document.getElementById('choice-header');

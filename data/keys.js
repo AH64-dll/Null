@@ -6,9 +6,7 @@ export const DEFAULT_KEYS = {
   gun: ['mouse1'],
   sword: ['mouse2'],
   dash: [' '],
-  swapOperator: ['q'],
-  overflow: ['shift'],
-  infinityBurst: ['e'],
+  jump: ['shift'],
 };
 
 export const KEY_LABELS = {
@@ -19,7 +17,5 @@ export const KEY_LABELS = {
   gun: 'Shoot (Gun)',
   sword: 'Attack (Sword)',
   dash: 'Dash',
-  swapOperator: 'Swap Operator',
-  overflow: 'Overflow',
-  infinityBurst: 'Infinity Burst',
+  jump: 'Jump',
 };

@@ -6,6 +6,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const ORDER = [
   'js/canvas.js',
+  'js/camera.js',
   'js/utils.js',
   'js/state.js',
   'js/audio.js',
@@ -22,6 +23,7 @@ const ORDER = [
   'js/enemy.js',
   'js/enemy-projectile.js',
   'js/boss.js',
+  'js/katana-player.js',
   'js/player.js',
   'js/wave.js',
   'js/ui.js',

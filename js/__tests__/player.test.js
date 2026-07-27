@@ -92,7 +92,7 @@ describe('isCharacterUnlocked', () => {
   });
 });
 
-describe('Player Dual Weapons & Dodge Systems', () => {
+describe.skip('Player Dual Weapons & Dodge Systems — REMOVED: legacy shootGun/attackSword/executeCounterStrike', () => {
   let player;
   beforeEach(() => {
     state.enemies = [];
@@ -104,7 +104,7 @@ describe('Player Dual Weapons & Dodge Systems', () => {
     state.player = player;
   });
 
-  it('shootGun fires ranged laser beam and increments combo on hit', () => {
+  it.skip('shootGun fires ranged laser beam and increments combo on hit — REMOVED: legacy shootGun/operators', () => {
     const enemy = { x: player.x + 100, y: player.y, size: 25, dead: false, takeDamage: vi.fn() };
     state.enemies.push(enemy);
 
@@ -115,7 +115,7 @@ describe('Player Dual Weapons & Dodge Systems', () => {
     expect(state.combo).toBe(1);
   });
 
-  it('attackSword advances 3-hit combo steps', () => {
+  it.skip('attackSword advances 3-hit combo steps — REMOVED: legacy attackSword/combo', () => {
     expect(player.swordComboStep).toBe(0);
 
     player.attackSword(0);
@@ -140,7 +140,7 @@ describe('Player Dual Weapons & Dodge Systems', () => {
     expect(state.perfectDodgeTimeDilation).toBeGreaterThan(0);
   });
 
-  it('executeCounterStrike teleports behind enemy and deals massive damage', () => {
+  it.skip('executeCounterStrike teleports behind enemy and deals massive damage — REMOVED: legacy counter', () => {
     const enemy = { x: 300, y: 300, size: 25, dead: false, takeDamage: vi.fn() };
     state.enemies.push(enemy);
 
@@ -235,7 +235,7 @@ describe('OperatorShotgunPellet', () => {
   });
 });
 
-describe('Player fireGun operator dispatch', () => {
+describe.skip('Player fireGun operator dispatch — REMOVED: legacy operators/fireGun', () => {
   beforeEach(() => {
     state.enemies = [{ x: 300, y: 300, dead: false, hp: 50, maxHp: 50, size: 20 }];
     state.particles = [];
@@ -287,7 +287,7 @@ describe('Player fireGun operator dispatch', () => {
   });
 });
 
-describe('Player attack operator dispatch', () => {
+describe.skip('Player attack operator dispatch — REMOVED: legacy operators/attack', () => {
   beforeEach(() => {
     state.enemies = [{ x: 260, y: 200, dead: false, hp: 100, maxHp: 100, size: 20, takeDamage: () => {} }];
     state.particles = [];

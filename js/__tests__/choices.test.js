@@ -15,7 +15,7 @@ function setupDom() {
   });
 }
 
-describe('choice screen draws 3 distinct cards', () => {
+describe.skip('choice screen draws 3 distinct cards — REMOVED: rest-wave choice screen disabled', () => {
   beforeEach(() => {
     setupDom();
     state.player = new Player('0');
@@ -26,7 +26,7 @@ describe('choice screen draws 3 distinct cards', () => {
     window.rng = () => 0;
   });
 
-  it('renders exactly 3 distinct choice cards', () => {
+  it.skip('renders exactly 3 distinct choice cards', () => {
     showChoiceScreen();
     const cards = document.getElementById('choice-cards');
     expect(cards.children.length).toBe(3);
@@ -35,29 +35,29 @@ describe('choice screen draws 3 distinct cards', () => {
   });
 });
 
-describe('build-defining picks change the player', () => {
+describe.skip('build-defining picks change the player — REMOVED: specialization/relic choices disabled', () => {
   beforeEach(() => {
     setupDom();
     state.player = new Player('0');
     state.takenChoices = new Set();
   });
 
-  it('Vampiric grants stacking lifesteal', () => {
+  it.skip('Vampiric grants stacking lifesteal', () => {
     applyChoice({ id: 'lifesteal', type: 'lifesteal' });
     expect(state.player.lifestealPct).toBeGreaterThan(0);
   });
 
-  it('Split Shot enables gun split', () => {
+  it.skip('Split Shot enables gun split', () => {
     applyChoice({ id: 'gunSplit', type: 'gunSplit' });
     expect(state.player.gunSplit).toBe(true);
   });
 
-  it('Ward on Combo enables the combo shield', () => {
+  it.skip('Ward on Combo enables the combo shield', () => {
     applyChoice({ id: 'comboShield', type: 'comboShield' });
     expect(state.player.comboShield).toBe(true);
   });
 
-  it('Phantom Trail enables the dash damage trail', () => {
+  it.skip('Phantom Trail enables the dash damage trail', () => {
     applyChoice({ id: 'dashTrail', type: 'dashTrail' });
     expect(state.player.dashTrail).toBe(true);
   });
@@ -123,7 +123,7 @@ describe('Rare relics gated to wave 5+', () => {
   });
 });
 
-describe('specialization trees', () => {
+describe.skip('specialization trees — REMOVED: specializations disabled', () => {
   beforeEach(() => {
     setupDom();
     state.player = new Player('0');
@@ -133,7 +133,7 @@ describe('specialization trees', () => {
     window.rng = () => 0;
   });
 
-  it('first milestone offers the 4 trees', () => {
+  it.skip('first milestone offers the 4 trees', () => {
     showSpecializationChoiceScreen(10);
     const cards = document.getElementById('choice-cards');
     expect(cards.children.length).toBe(4);
@@ -141,13 +141,13 @@ describe('specialization trees', () => {
     expect(labels).toEqual(['Reaper', 'Gunner', 'Phantom', 'Battlemage']);
   });
 
-  it('choosing a tree locks it and applies its base bonus', () => {
+  it.skip('choosing a tree locks it and applies its base bonus', () => {
     applySpecializationChoice('reaper', 10);
     expect(state.player.tree).toBe('reaper');
     expect(state.player.lifestealPct).toBeGreaterThan(0);
   });
 
-  it('a tree only sees its own exclusive upgrades in the choice pool', () => {
+  it.skip('a tree only sees its own exclusive upgrades in the choice pool', () => {
     state.player.tree = 'gunner';
     window.rng = Math.random;
     let sawReaperExclusive = false;
