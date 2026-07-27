@@ -481,7 +481,7 @@ function gameLoop(time) {
       ctx.fillStyle = biome.bg || '#ffffff';
     }
     Camera.apply(ctx);
-    ctx.fillRect(-5, -5, W + 10, H + 10);
+    ctx.fillRect(-40, -40, W + 80, H + 80);
 
     if (state.wave >= 5) {
       ctx.fillStyle = biome.tint;
@@ -576,6 +576,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' || key === 'p') {
     if (state.gameRunning && !state.gameOver && !state.specializationChoiceActive) {
       state.paused = !state.paused;
+      const ps = document.getElementById('pause-screen');
+      if (ps) ps.classList.toggle('hidden', !state.paused);
       e.preventDefault();
       return;
     }
@@ -835,6 +837,15 @@ document.addEventListener('show-specialization-choice', (e) => {
 safeAddListener('close-keys-btn', 'click', () => {
   const panel = document.getElementById('key-bindings-panel');
   if (panel) panel.style.display = 'none';
+});
+
+const resumeBtn = document.getElementById('resume-btn');
+if (resumeBtn) resumeBtn.addEventListener('click', () => {
+  if (state.gameRunning && !state.gameOver) {
+    state.paused = false;
+    const ps = document.getElementById('pause-screen');
+    if (ps) ps.classList.add('hidden');
+  }
 });
 
 requestAnimationFrame(gameLoop);

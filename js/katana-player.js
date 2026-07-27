@@ -128,8 +128,8 @@ export class KatanaPlayer {
       if (moveLeft.some(k => window.keys && window.keys[k])) dx = -1;
       if (moveRight.some(k => window.keys && window.keys[k])) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
-      this.x += dx * this.speed;
-      this.y += dy * this.speed;
+      this.x += dx * this.speed * dt * 60;
+      this.y += dy * this.speed * dt * 60;
     }
 
     // Clamp to arena

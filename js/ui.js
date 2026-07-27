@@ -13,33 +13,72 @@ let lastDisplayedWave = 0;
 let waveBannerTimer = 0;
 let lastKillCount = 0;
 
+// Module-scope cached DOM lookups for updateHUD (lazy, populated on first run).
+const _hudCache = {
+  hud: null,
+  hpText: null,
+  hpBar: null,
+  hpContainer: null,
+  shieldBar: null,
+  panels: [],
+};
+let _hudCacheReady = false;
+// Guard so the 9 hidden panels are toggled exactly once per play session.
+let _panelsHidden = false;
+
+const _PANEL_IDS = [
+  'player-stage-badge',
+  'hud-top-center',
+  'hud-top-right',
+  'hud-sub-bar',
+  'hud-bottom-skills',
+  'combo-widget',
+  'perfect-dodge-banner',
+  'player-value',
+  'value-bar-wrapper',
+];
+
+// Track last written values so we only touch the DOM when something changed.
+let _lastHpText = null;
+let _lastHpPct = null;
+let _lastShieldPct = null;
+let _lastLowHp = null;
+
+function _initHudCache() {
+  _hudCache.hud = document.getElementById('hud');
+  _hudCache.hpText = document.getElementById('player-hp');
+  _hudCache.hpBar = document.getElementById('hp-bar');
+  _hudCache.hpContainer = document.getElementById('hp-bar-container');
+  _hudCache.shieldBar = document.getElementById('shield-bar');
+  _hudCache.panels = _PANEL_IDS.map(id => document.getElementById(id));
+  _hudCacheReady = true;
+}
+
 export function updateHUD() {
-  const p = state.player;
-  const hud = document.getElementById('hud');
+  if (!_hudCacheReady) _initHudCache();
+
+  const hud = _hudCache.hud;
   if (hud) {
     if (state.gameRunning && !state.gameOver) {
       hud.classList.remove('hidden');
       // WORKSTREAM 3: minimal in-game HUD — show ONLY player health.
       // Hide every other HUD panel/widget during play (kept in DOM for rollback).
-      [
-        'player-stage-badge',
-        'hud-top-center',
-        'hud-top-right',
-        'hud-sub-bar',
-        'hud-bottom-skills',
-        'combo-widget',
-        'perfect-dodge-banner',
-        'player-value',
-        'value-bar-wrapper',
-      ].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.classList.add('hidden');
-      });
+      // Only run the 9-panel hide ONCE per play session.
+      if (!_panelsHidden) {
+        for (const el of _hudCache.panels) {
+          if (el) el.classList.add('hidden');
+        }
+        _panelsHidden = true;
+      }
     } else {
+      // Not in play: re-arm so panels get re-hidden next play, and leave.
+      _panelsHidden = false;
       hud.classList.add('hidden');
       return;
     }
   }
+
+  const p = state.player;
   if (!p) return;
 
   // NOTE: Per-widget HUD logic (stage badge, value/power bar, wave/enemy/score,
@@ -48,28 +87,33 @@ export function updateHUD() {
   // for the minimal-HUD workstream. Those DOM nodes are hidden above and remain
   // available for rollback.
 
-  // 2. HP & Shield Bars (the ONLY HUD shown during play)
-  const hpElem = document.getElementById('player-hp');
-  if (hpElem) hpElem.textContent = `HP: ${Math.max(0, Math.floor(p.hp))}/${Math.floor(p.maxHp)}`;
-  const hpBar = document.getElementById('hp-bar');
-  if (hpBar) hpBar.style.width = `${clamp((p.hp / p.maxHp) * 100, 0, 100)}%`;
-
-  const hpContainer = document.getElementById('hp-bar-container');
-  if (hpContainer) {
-    if (p.hp / p.maxHp < 0.3) {
-      hpContainer.classList.add('low-hp');
-    } else {
-      hpContainer.classList.remove('low-hp');
-    }
+  // 2. HP & Shield Bars (the ONLY HUD shown during play).
+  // Only write to the DOM when the underlying value actually changed.
+  const hpText = `HP: ${Math.max(0, Math.floor(p.hp))}/${Math.floor(p.maxHp)}`;
+  if (hpText !== _lastHpText) {
+    if (_hudCache.hpText) _hudCache.hpText.textContent = hpText;
+    _lastHpText = hpText;
   }
 
-  const shieldBar = document.getElementById('shield-bar');
-  if (shieldBar) {
-    if (p.shieldHp > 0) {
-      shieldBar.style.width = `${clamp((p.shieldHp / p.maxHp) * 100, 0, 100)}%`;
-    } else {
-      shieldBar.style.width = '0%';
+  const hpPct = clamp((p.hp / p.maxHp) * 100, 0, 100);
+  if (hpPct !== _lastHpPct) {
+    if (_hudCache.hpBar) _hudCache.hpBar.style.width = `${hpPct}%`;
+    _lastHpPct = hpPct;
+  }
+
+  const shieldPct = p.shieldHp > 0 ? clamp((p.shieldHp / p.maxHp) * 100, 0, 100) : 0;
+  if (shieldPct !== _lastShieldPct) {
+    if (_hudCache.shieldBar) _hudCache.shieldBar.style.width = `${shieldPct}%`;
+    _lastShieldPct = shieldPct;
+  }
+
+  const lowHp = p.hp / p.maxHp < 0.3;
+  if (lowHp !== _lastLowHp) {
+    if (_hudCache.hpContainer) {
+      if (lowHp) _hudCache.hpContainer.classList.add('low-hp');
+      else _hudCache.hpContainer.classList.remove('low-hp');
     }
+    _lastLowHp = lowHp;
   }
 
   // updateRelicTray() and updateCooldownRadials(p) are skipped during play

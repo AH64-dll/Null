@@ -560,8 +560,8 @@ class Particle {
     this.life = life; this.maxLife = life; this.alive = true;
   }
   update(dt) {
-    this.x += this.vx; this.y += this.vy;
-    this.vx *= 0.97; this.vy *= 0.97;
+    this.x += this.vx * dt * 60; this.y += this.vy * dt * 60;
+    this.vx *= Math.pow(0.97, dt * 60); this.vy *= Math.pow(0.97, dt * 60);
     this.life -= dt;
     if (this.life <= 0) this.alive = false;
   }
@@ -585,8 +585,8 @@ class DigitGlyph {
     this.gravity = 0.05;
   }
   update(dt) {
-    this.x += this.vx; this.y += this.vy;
-    this.vy += this.gravity;
+    this.x += this.vx * dt * 60; this.y += this.vy * dt * 60;
+    this.vy += this.gravity * dt * 60;
     this.rotation += this.rotSpeed * dt;
     this.life -= dt;
     if (this.life <= 0) this.alive = false;
@@ -1756,6 +1756,7 @@ class Enemy {
     this.damageFlash = 0;
     this.dissolveTimer = 0;
     this.approachTimer = 0;
+    this.contactCd = 0;
     this.displayNumber = this.generateDisplayNumber();
   }
 
@@ -2076,6 +2077,7 @@ class Enemy {
     if (this.spawnTimer > 0) this.spawnTimer -= dt;
     if (this.damageFlash > 0) this.damageFlash -= dt;
     this.wobble += dt * 2;
+    this.contactCd = Math.max(0, (this.contactCd || 0) - dt);
     this.approachTimer += dt;
 
     const wobbleAmp = this.type === 'shooter' || this.type === 'tank' ? 0.1 : 0.2;
@@ -2326,13 +2328,13 @@ class Enemy {
     }
 
     const finalD = Math.hypot(player.x - this.x, player.y - this.y);
-    if (finalD < this.size * 0.5 + player.size * 0.3) {
-      if (player.charCfg && player.charCfg.phasing && player.phaseIntangible) {
-      } else {
+    if (finalD < this.size * 0.5 + player.size * 0.3 && this.contactCd <= 0) {
+      if (!(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         player.takeDamage(this.damage * 0.3);
         if (this.type === 'negative') {
           player.ledgerDeficit = 3.0;
         }
+        this.contactCd = 0.5;
       }
     }
 
@@ -3281,8 +3283,8 @@ class KatanaPlayer {
       if (moveLeft.some(k => window.keys && window.keys[k])) dx = -1;
       if (moveRight.some(k => window.keys && window.keys[k])) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
-      this.x += dx * this.speed;
-      this.y += dy * this.speed;
+      this.x += dx * this.speed * dt * 60;
+      this.y += dy * this.speed * dt * 60;
     }
 
     // Clamp to arena
@@ -4928,33 +4930,72 @@ let lastDisplayedWave = 0;
 let waveBannerTimer = 0;
 let lastKillCount = 0;
 
+// Module-scope cached DOM lookups for updateHUD (lazy, populated on first run).
+const _hudCache = {
+  hud: null,
+  hpText: null,
+  hpBar: null,
+  hpContainer: null,
+  shieldBar: null,
+  panels: [],
+};
+let _hudCacheReady = false;
+// Guard so the 9 hidden panels are toggled exactly once per play session.
+let _panelsHidden = false;
+
+const _PANEL_IDS = [
+  'player-stage-badge',
+  'hud-top-center',
+  'hud-top-right',
+  'hud-sub-bar',
+  'hud-bottom-skills',
+  'combo-widget',
+  'perfect-dodge-banner',
+  'player-value',
+  'value-bar-wrapper',
+];
+
+// Track last written values so we only touch the DOM when something changed.
+let _lastHpText = null;
+let _lastHpPct = null;
+let _lastShieldPct = null;
+let _lastLowHp = null;
+
+function _initHudCache() {
+  _hudCache.hud = document.getElementById('hud');
+  _hudCache.hpText = document.getElementById('player-hp');
+  _hudCache.hpBar = document.getElementById('hp-bar');
+  _hudCache.hpContainer = document.getElementById('hp-bar-container');
+  _hudCache.shieldBar = document.getElementById('shield-bar');
+  _hudCache.panels = _PANEL_IDS.map(id => document.getElementById(id));
+  _hudCacheReady = true;
+}
+
 function updateHUD() {
-  const p = state.player;
-  const hud = document.getElementById('hud');
+  if (!_hudCacheReady) _initHudCache();
+
+  const hud = _hudCache.hud;
   if (hud) {
     if (state.gameRunning && !state.gameOver) {
       hud.classList.remove('hidden');
       // WORKSTREAM 3: minimal in-game HUD — show ONLY player health.
       // Hide every other HUD panel/widget during play (kept in DOM for rollback).
-      [
-        'player-stage-badge',
-        'hud-top-center',
-        'hud-top-right',
-        'hud-sub-bar',
-        'hud-bottom-skills',
-        'combo-widget',
-        'perfect-dodge-banner',
-        'player-value',
-        'value-bar-wrapper',
-      ].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.classList.add('hidden');
-      });
+      // Only run the 9-panel hide ONCE per play session.
+      if (!_panelsHidden) {
+        for (const el of _hudCache.panels) {
+          if (el) el.classList.add('hidden');
+        }
+        _panelsHidden = true;
+      }
     } else {
+      // Not in play: re-arm so panels get re-hidden next play, and leave.
+      _panelsHidden = false;
       hud.classList.add('hidden');
       return;
     }
   }
+
+  const p = state.player;
   if (!p) return;
 
   // NOTE: Per-widget HUD logic (stage badge, value/power bar, wave/enemy/score,
@@ -4963,28 +5004,33 @@ function updateHUD() {
   // for the minimal-HUD workstream. Those DOM nodes are hidden above and remain
   // available for rollback.
 
-  // 2. HP & Shield Bars (the ONLY HUD shown during play)
-  const hpElem = document.getElementById('player-hp');
-  if (hpElem) hpElem.textContent = `HP: ${Math.max(0, Math.floor(p.hp))}/${Math.floor(p.maxHp)}`;
-  const hpBar = document.getElementById('hp-bar');
-  if (hpBar) hpBar.style.width = `${clamp((p.hp / p.maxHp) * 100, 0, 100)}%`;
-
-  const hpContainer = document.getElementById('hp-bar-container');
-  if (hpContainer) {
-    if (p.hp / p.maxHp < 0.3) {
-      hpContainer.classList.add('low-hp');
-    } else {
-      hpContainer.classList.remove('low-hp');
-    }
+  // 2. HP & Shield Bars (the ONLY HUD shown during play).
+  // Only write to the DOM when the underlying value actually changed.
+  const hpText = `HP: ${Math.max(0, Math.floor(p.hp))}/${Math.floor(p.maxHp)}`;
+  if (hpText !== _lastHpText) {
+    if (_hudCache.hpText) _hudCache.hpText.textContent = hpText;
+    _lastHpText = hpText;
   }
 
-  const shieldBar = document.getElementById('shield-bar');
-  if (shieldBar) {
-    if (p.shieldHp > 0) {
-      shieldBar.style.width = `${clamp((p.shieldHp / p.maxHp) * 100, 0, 100)}%`;
-    } else {
-      shieldBar.style.width = '0%';
+  const hpPct = clamp((p.hp / p.maxHp) * 100, 0, 100);
+  if (hpPct !== _lastHpPct) {
+    if (_hudCache.hpBar) _hudCache.hpBar.style.width = `${hpPct}%`;
+    _lastHpPct = hpPct;
+  }
+
+  const shieldPct = p.shieldHp > 0 ? clamp((p.shieldHp / p.maxHp) * 100, 0, 100) : 0;
+  if (shieldPct !== _lastShieldPct) {
+    if (_hudCache.shieldBar) _hudCache.shieldBar.style.width = `${shieldPct}%`;
+    _lastShieldPct = shieldPct;
+  }
+
+  const lowHp = p.hp / p.maxHp < 0.3;
+  if (lowHp !== _lastLowHp) {
+    if (_hudCache.hpContainer) {
+      if (lowHp) _hudCache.hpContainer.classList.add('low-hp');
+      else _hudCache.hpContainer.classList.remove('low-hp');
     }
+    _lastLowHp = lowHp;
   }
 
   // updateRelicTray() and updateCooldownRadials(p) are skipped during play
@@ -5901,7 +5947,7 @@ function gameLoop(time) {
       ctx.fillStyle = biome.bg || '#ffffff';
     }
     Camera.apply(ctx);
-    ctx.fillRect(-5, -5, W + 10, H + 10);
+    ctx.fillRect(-40, -40, W + 80, H + 80);
 
     if (state.wave >= 5) {
       ctx.fillStyle = biome.tint;
@@ -5996,6 +6042,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' || key === 'p') {
     if (state.gameRunning && !state.gameOver && !state.specializationChoiceActive) {
       state.paused = !state.paused;
+      const ps = document.getElementById('pause-screen');
+      if (ps) ps.classList.toggle('hidden', !state.paused);
       e.preventDefault();
       return;
     }
@@ -6255,6 +6303,15 @@ document.addEventListener('show-specialization-choice', (e) => {
 safeAddListener('close-keys-btn', 'click', () => {
   const panel = document.getElementById('key-bindings-panel');
   if (panel) panel.style.display = 'none';
+});
+
+const resumeBtn = document.getElementById('resume-btn');
+if (resumeBtn) resumeBtn.addEventListener('click', () => {
+  if (state.gameRunning && !state.gameOver) {
+    state.paused = false;
+    const ps = document.getElementById('pause-screen');
+    if (ps) ps.classList.add('hidden');
+  }
 });
 
 requestAnimationFrame(gameLoop);

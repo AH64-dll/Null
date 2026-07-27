@@ -173,6 +173,7 @@ export class Enemy {
     this.damageFlash = 0;
     this.dissolveTimer = 0;
     this.approachTimer = 0;
+    this.contactCd = 0;
     this.displayNumber = this.generateDisplayNumber();
   }
 
@@ -493,6 +494,7 @@ export class Enemy {
     if (this.spawnTimer > 0) this.spawnTimer -= dt;
     if (this.damageFlash > 0) this.damageFlash -= dt;
     this.wobble += dt * 2;
+    this.contactCd = Math.max(0, (this.contactCd || 0) - dt);
     this.approachTimer += dt;
 
     const wobbleAmp = this.type === 'shooter' || this.type === 'tank' ? 0.1 : 0.2;
@@ -743,13 +745,13 @@ export class Enemy {
     }
 
     const finalD = Math.hypot(player.x - this.x, player.y - this.y);
-    if (finalD < this.size * 0.5 + player.size * 0.3) {
-      if (player.charCfg && player.charCfg.phasing && player.phaseIntangible) {
-      } else {
+    if (finalD < this.size * 0.5 + player.size * 0.3 && this.contactCd <= 0) {
+      if (!(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         player.takeDamage(this.damage * 0.3);
         if (this.type === 'negative') {
           player.ledgerDeficit = 3.0;
         }
+        this.contactCd = 0.5;
       }
     }
 

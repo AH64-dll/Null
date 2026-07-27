@@ -10,8 +10,8 @@ export class Particle {
     this.life = life; this.maxLife = life; this.alive = true;
   }
   update(dt) {
-    this.x += this.vx; this.y += this.vy;
-    this.vx *= 0.97; this.vy *= 0.97;
+    this.x += this.vx * dt * 60; this.y += this.vy * dt * 60;
+    this.vx *= Math.pow(0.97, dt * 60); this.vy *= Math.pow(0.97, dt * 60);
     this.life -= dt;
     if (this.life <= 0) this.alive = false;
   }
@@ -35,8 +35,8 @@ export class DigitGlyph {
     this.gravity = 0.05;
   }
   update(dt) {
-    this.x += this.vx; this.y += this.vy;
-    this.vy += this.gravity;
+    this.x += this.vx * dt * 60; this.y += this.vy * dt * 60;
+    this.vy += this.gravity * dt * 60;
     this.rotation += this.rotSpeed * dt;
     this.life -= dt;
     if (this.life <= 0) this.alive = false;
