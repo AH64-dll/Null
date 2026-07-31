@@ -19,7 +19,7 @@ export class Pickup {
   draw() {
     const bobY = Math.sin(this.bob) * 3;
     ctx.save();
-    ctx.translate(this.x, bobY);
+    ctx.translate(this.x, this.y + bobY);
     ctx.font = `${20 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
 
@@ -63,7 +63,7 @@ export class LedgerFragmentPickup {
   draw() {
     const bobY = Math.sin(this.bob) * 4;
     ctx.save();
-    ctx.translate(this.x, bobY);
+    ctx.translate(this.x, this.y + bobY);
     ctx.rotate(this.rot);
     ctx.font = `${16 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -107,13 +107,17 @@ export class Clone {
       if (target) { this.x = target.x; this.y = target.y; }
     }
     for (const e of state.enemies) {
+      if (e.dead) continue;
       if (Math.hypot(e.x - this.x, e.y - this.y) < e.size * 0.5 + this.size * 0.4) {
         if (!(this.player.charCfg && this.player.charCfg.phasing && this.player.phaseIntangible)) {
+          if (this.contactCd > 0) continue;
+          this.contactCd = 0.5;
           this.hp -= e.damage * 0.2;
           if (this.hp <= 0) { this.hp = 0; state.gameOver = true; }
         }
       }
     }
+    this.contactCd = Math.max(0, (this.contactCd || 0) - dt);
   }
   draw() {
     if (this.hp <= 0) return;
@@ -148,6 +152,7 @@ export class Powerup {
     this.x = x; this.y = y;
     this.type = type;
     this.size = 16; this.alive = true; this.life = 6;
+    this.duration = 5;
     this.bob = rand(0, Math.PI * 2);
   }
   update(dt) {
@@ -158,7 +163,7 @@ export class Powerup {
   draw() {
     const bobY = Math.sin(this.bob) * 3;
     ctx.save();
-    ctx.translate(this.x, bobY);
+    ctx.translate(this.x, this.y + bobY);
     const pulse = Math.sin(Date.now() * 0.005) * 0.15 + 0.85;
     ctx.globalAlpha = clamp(this.life / 2, 0, 1);
     ctx.font = `${22 * pulse * (state.textScale || 1)}px "Times New Roman", serif`;

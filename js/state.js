@@ -1,3 +1,14 @@
+// state.js — the single mutable game state.
+//
+// CONTRACT
+// - Every property read/written by live game code is declared here, so new
+//   code can rely on a stable initial shape (no surprise `undefined` reads).
+// - Properties prefixed `_` are internal timers/markers for hazard systems;
+//   treat them as private.
+// - Do NOT remove a property until all live references are gone — search
+//   `js/` for `state.<prop>` first.
+// - `restDuration` is 2 seconds: the rest bar and the wave transition both
+//   use this exact value (see wave.test.js "rest lasts exactly restDuration").
 export const state = {
   player: null,
   enemies: [],
@@ -14,7 +25,6 @@ export const state = {
   combo: 0,
   comboTimer: 0,
   comboMilestones: new Set(),
-  announcedMilestones: new Set(),
   cameraZoom: 0,
   screenShake: 0,
   screenShakeX: 0,
@@ -35,18 +45,26 @@ export const state = {
   gameRunning: false,
   gameOver: false,
   paused: false,
-  parryCount: 0,
   selectedChar: '0',
   gameMode: 'normal',
-  restDuration: 6,
+  restDuration: 2,
   highScore: 0,
   bestWave: parseInt(localStorage.getItem('nzBestWave') || '0'),
-  specializationChoiceActive: false,
-  _pendingSpec: null,
   fragmentsPickedUp: null,
   unlockedAchievements: null,
   accessibilityMode: false,
   restCount: 0,
-  takenChoices: new Set(),
-  textScale: 1
+  textScale: 1,
+  // ---- hazard systems (js/hazards.js) ----
+  _pillarTimer: 0,
+  pillarZones: [],
+  _gridTimer: 0,
+  gridState: [],
+  _gravityTimer: 0,
+  gravityWells: [],
+  _arenaTimer: 0,
+  _arenaPhase: 'expanding',
+  _arenaMargin: 0,
+  // ---- low-HP heartbeat (js/main.js) ----
+  _heartbeatTimer: 0
 };

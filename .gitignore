@@ -1,2 +1,9 @@
 node_modules/
 music/
+node_modules/
+music/
+$JCODE_SCRATCH_DIR/
+scratch-cdp/
+scratch-*.mjs
+js/__tests__/repro.tmp.test.js
+graphify-out/

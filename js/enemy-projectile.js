@@ -17,13 +17,13 @@ export class EnemyProjectile {
   update(dt) {
     this.trail.push({ x: this.x, y: this.y });
     if (this.trail.length > 5) this.trail.shift();
-    this.x += this.vx; this.y += this.vy;
+    this.x += this.vx * dt * 60; this.y += this.vy * dt * 60;
     this.life -= dt;
     if (this.life <= 0 || this.x < -30 || this.x > W + 30 || this.y < -30 || this.y > H + 30) {
       this.alive = false;
     }
     const player = state.player;
-    if (player && dist(this, player) < this.size + player.size * 0.25) {
+    if (player && dist(this, player) < this.size + player.size * 0.5) {
       const dmgMult = Math.pow(1.15, state.kills / 10) ** 0.4;
       player.takeDamage(this.value * 5.0 * dmgMult);
       for (let i = 0; i < 6; i++) {

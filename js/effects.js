@@ -177,16 +177,42 @@ export class FloatingText {
     this.isCrit = isCrit || false;
     this.vy = isCrit ? -3.5 : -2;
     this.scale = isCrit ? 1.5 : 1.0;
+    this._slot = 0;
+    this._offsetX = 0;
+    if (state && state.floatingTexts) {
+      const SLOT_STAGGER = 12;
+      const MAX_SLOTS = 6;
+      const CLUSTER_RADIUS = 40;
+      const taken = new Set();
+      for (const other of state.floatingTexts) {
+        if (!other.alive || typeof other._slot !== 'number') continue;
+        if (Math.abs(other.x - x) > CLUSTER_RADIUS || Math.abs(other.y - y) > CLUSTER_RADIUS) continue;
+        taken.add(other._slot);
+      }
+      let slot = 0;
+      while (taken.has(slot) && slot < MAX_SLOTS - 1) slot++;
+      this._slot = slot;
+      const side = slot % 2 === 0 ? 1 : -1;
+      this._offsetX = side * ((slot + 1) >> 1) * SLOT_STAGGER;
+    }
   }
   update(dt) {
     if (this.target) {
+      // Bounded pull toward the target: ~60px/s constant drift instead of the
+      // old 8%-of-remaining-distance-per-frame exponential, which streaked
+      // texts across the whole screen. Text now fades near the corpse.
       const dx = this.target.x - this.x;
       const dy = this.target.y - this.y;
-      this.x += dx * 0.08; this.y += dy * 0.08;
-      this.size = Math.max(4, this.size - 0.3);
+      const d = Math.hypot(dx, dy);
+      if (d > 1) {
+        const pull = Math.min(60 * dt, d);
+        this.x += (dx / d) * pull;
+        this.y += (dy / d) * pull;
+      }
+      this.size = Math.max(4, this.size - 0.15 * dt * 60);
     } else {
-      this.y += this.vy;
-      this.vy *= 0.92;
+      this.y += this.vy * dt * 60;
+      this.vy *= Math.pow(0.92, dt * 60);
     }
     this.scale = Math.max(1.0, this.scale - dt * 2);
     this.life -= dt;
@@ -199,21 +225,8 @@ export class FloatingText {
     ctx.translate(this.x, this.y);
     ctx.scale(this.scale, this.scale);
 
-    if (state && state.floatingTexts) {
-      let offsetX = 0;
-      for (const other of state.floatingTexts) {
-        if (other === this || !other.alive) continue;
-        const dx = this.x - other.x;
-        const dy = this.y - other.y;
-        const dist = Math.hypot(dx, dy);
-        const minDist = (this.size || 13) + (other.size || 13);
-        if (dist < minDist && dist > 0) {
-          offsetX += (dx / dist) * (minDist - dist) * 0.3;
-        }
-      }
-      if (offsetX !== 0) {
-        ctx.translate(offsetX, 0);
-      }
+    if (this._offsetX !== 0) {
+      ctx.translate(this._offsetX, 0);
     }
 
     ctx.font = `${this.isCrit ? 'bold ' : ''}${this.size * (state.textScale || 1)}px "Times New Roman", serif`;
@@ -242,10 +255,10 @@ export class MathSymbol {
     this.floatSpeed = rand(0.1, 0.3); this.floatDir = rand(0, Math.PI * 2);
   }
   update(dt) {
-    this.rotation += this.rotSpeed;
-    this.floatDir += 0.001;
-    this.x += Math.cos(this.floatDir) * this.floatSpeed;
-    this.y += Math.sin(this.floatDir) * this.floatSpeed;
+    this.rotation += this.rotSpeed * dt * 60;
+    this.floatDir += 0.001 * dt * 60;
+    this.x += Math.cos(this.floatDir) * this.floatSpeed * dt * 60;
+    this.y += Math.sin(this.floatDir) * this.floatSpeed * dt * 60;
     if (this.x < -50) this.x = W + 50;
     if (this.x > W + 50) this.x = -50;
     if (this.y < -50) this.y = H + 50;
@@ -288,154 +301,6 @@ export class ExpandingRing {
     ctx.stroke();
     ctx.restore();
     ctx.globalAlpha = 1;
-  }
-}
-
-export class OperatorMissile {
-  constructor(x, y, angle, damage) {
-    this.x = x; this.y = y;
-    this.vx = Math.cos(angle) * 5;
-    this.vy = Math.sin(angle) * 5;
-    this.damage = damage;
-    this.radius = 8;
-    this.alive = true;
-    this.life = 2.0;
-    this.exploded = false;
-  }
-  update(dt) {
-    this.x += this.vx; this.y += this.vy;
-    this.life -= dt;
-    if (this.life <= 0) this.alive = false;
-    if (this.x < -50 || this.x > W + 50 || this.y < -50 || this.y > H + 50) this.alive = false;
-    for (const e of state.enemies) {
-      if (e.dead) continue;
-      if (Math.hypot(e.x - this.x, e.y - this.y) < this.radius + e.size * 0.5) {
-        this.explode(e);
-        break;
-      }
-    }
-  }
-  explode(target) {
-    if (this.exploded) return;
-    this.exploded = true;
-    this.alive = false;
-    const aoe = 70;
-    for (const e of state.enemies) {
-      if (e.dead) continue;
-      const d = Math.hypot(e.x - this.x, e.y - this.y);
-      if (d < aoe) {
-        e.takeDamage(this.damage, state.player);
-      }
-    }
-    for (let i = 0; i < 20; i++) {
-      const a = rand(0, Math.PI * 2);
-      state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(3, 8), Math.sin(a) * rand(3, 8), rand(4, 8), '#c44', rand(0.3, 0.6)));
-    }
-  }
-  draw() {
-    ctx.fillStyle = '#c44';
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#a22';
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-export class OperatorMagicMissile {
-  constructor(x, y, angle, damage) {
-    this.x = x; this.y = y;
-    this.vx = Math.cos(angle) * 3.5;
-    this.vy = Math.sin(angle) * 3.5;
-    this.damage = damage;
-    this.radius = 6;
-    this.alive = true;
-    this.life = 3.0;
-    this.homingStrength = 2.5;
-  }
-  update(dt) {
-    const player = state.player;
-    if (player) {
-      let closest = null, closestD = Infinity;
-      for (const e of state.enemies) {
-        if (e.dead) continue;
-        const d = Math.hypot(e.x - this.x, e.y - this.y);
-        if (d < closestD) { closestD = d; closest = e; }
-      }
-      if (closest) {
-        const targetAngle = Math.atan2(closest.y - this.y, closest.x - this.x);
-        const currentAngle = Math.atan2(this.vy, this.vx);
-        const diff = targetAngle - currentAngle;
-        const speed = Math.hypot(this.vx, this.vy);
-        const newAngle = currentAngle + Math.sign(diff) * Math.min(Math.abs(diff), this.homingStrength * dt);
-        this.vx = Math.cos(newAngle) * speed;
-        this.vy = Math.sin(newAngle) * speed;
-      }
-    }
-    this.x += this.vx; this.y += this.vy;
-    this.life -= dt;
-    if (this.life <= 0) this.alive = false;
-    for (const e of state.enemies) {
-      if (e.dead) continue;
-      if (Math.hypot(e.x - this.x, e.y - this.y) < this.radius + e.size * 0.5) {
-        e.takeDamage(this.damage, player);
-        for (let i = 0; i < 12; i++) {
-          const a = rand(0, Math.PI * 2);
-          state.particles.push(new Particle(this.x, this.y, Math.cos(a) * rand(2, 6), Math.sin(a) * rand(2, 6), rand(3, 5), '#b388ff', rand(0.3, 0.6)));
-        }
-        this.alive = false;
-        break;
-      }
-    }
-  }
-  draw() {
-    const pulse = Math.sin(Date.now() * 0.01) * 0.3 + 0.7;
-    ctx.fillStyle = `rgba(179,136,255,${0.4 * pulse})`;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius + 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#b388ff';
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-export class OperatorShotgunPellet {
-  constructor(x, y, vx, vy, damage) {
-    this.x = x; this.y = y;
-    this.vx = vx; this.vy = vy;
-    this.damage = damage;
-    this.radius = 3;
-    this.alive = true;
-    this.life = 0.8;
-  }
-  update(dt) {
-    this.x += this.vx; this.y += this.vy;
-    this.life -= dt;
-    if (this.life <= 0 || this.x < -20 || this.x > W + 20 || this.y < -20 || this.y > H + 20) {
-      this.alive = false;
-      return;
-    }
-    for (const e of state.enemies) {
-      if (e.dead) continue;
-      if (Math.hypot(e.x - this.x, e.y - this.y) < this.radius + e.size * 0.5) {
-        e.takeDamage(this.damage, state.player);
-        const angle = Math.atan2(state.player.y - e.y, state.player.x - e.x);
-        e.x += Math.cos(angle) * 15;
-        e.y += Math.sin(angle) * 15;
-        this.alive = false;
-        break;
-      }
-    }
-  }
-  draw() {
-    ctx.fillStyle = `rgba(180,180,180,${Math.min(1, this.life * 2)})`;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    ctx.fill();
   }
 }
 

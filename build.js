@@ -12,8 +12,6 @@ const ORDER = [
   'js/audio.js',
   'data/lore.js',
   'data/enemies.js',
-  'data/operators.js',
-  'data/relics.js',
   'data/characters.js',
   'data/keys.js',
   'js/effects.js',
@@ -46,6 +44,11 @@ for (const rel of ORDER) {
     .filter(l => !l.trim().startsWith('import ') && !l.trim().startsWith('export {'))
     .map(l => l.replace(/^export (function|class|const|let) /, '$1 '))
     .join('\n');
+  if (/(^|\n)\s*(import|export)\s/.test(stripped)) {
+    const leaked = stripped.split('\n').find(l => /^\s*(import|export)\s/.test(l));
+    console.error(`Build failed: ${rel} still contains '${leaked.trim()}' after stripping — resolve the leak, do not silence it`);
+    process.exit(1);
+  }
   output += `// === ${rel} ===\n${stripped}\n\n`;
 }
 

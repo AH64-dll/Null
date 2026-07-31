@@ -3,7 +3,7 @@ import { rand, randInt, rng } from './utils.js';
 import { FloatingText } from './effects.js';
 import { Enemy } from './enemy.js';
 import { Boss, BOSS_IDENTITIES } from './boss.js';
-import { playWave, playBossAppear, playMilestone, playWaveComplete } from './audio.js';
+import { playWave, playBossAppear, playWaveComplete } from './audio.js';
 import { state } from './state.js';
 import { Pickup } from './powerups.js';
 import { BOSS_ENCOUNTER_LINES } from '../data/lore.js';
@@ -59,12 +59,6 @@ export function startWave() {
   state.wave++;
   state.waveTimer = 0;
 
-  /*
-  if (state.player && state.player.hasRelic && state.player.hasRelic('emptySet')) {
-    state.player.shieldHp = Math.max(0, Math.floor(state.player.value * 0.1));
-  }
-  */
-
   state.waveState = 'active';
   state.waveSpawnCount = 0;
   playWave();
@@ -75,31 +69,6 @@ export function startWave() {
     spawnBoss();
   }
 
-  /*
-  if (state.wave === 3 && state.player && !state.player.operators.includes('multiply')) {
-    state.player.operators.push('multiply');
-    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 80, '× MULTIPLIER UNLOCKED', '#111', 2.5, null, 32));
-    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 40, 'Press Q to swap', '#888', 2.0, null, 18));
-    playMilestone();
-  }
-  if (state.wave === 6 && state.player && !state.player.operators.includes('subtract')) {
-    state.player.operators.push('subtract');
-    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 80, '− SUBTRACTOR UNLOCKED', '#111', 2.5, null, 32));
-    playMilestone();
-  }
-  if (state.wave === 9 && state.player && !state.player.operators.includes('divide')) {
-    state.player.operators.push('divide');
-    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 80, '÷ DIVIDER UNLOCKED', '#111', 2.5, null, 32));
-    playMilestone();
-  }
-  if (state.wave === 12 && state.player && !state.player.operators.includes('equals')) {
-    state.player.operators.push('equals');
-    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 80, '= EQUALIZER UNLOCKED', '#111', 2.5, null, 32));
-    state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 40, 'Timed parry — click as enemy hits', '#888', 2.5, null, 16));
-    playMilestone();
-  }
-  */
-
   state.spawnTimer = 0.5;
 }
 
@@ -109,9 +78,5 @@ export function endWave() {
   playWaveComplete();
   for (let i = 0; i < 3; i++) {
     state.pickups.push(new Pickup(rand(100, W - 100), rand(100, H - 100), rng() < 0.5 ? 'hp' : 'value'));
-  }
-  if (state.wave > 1 && state.wave % 5 !== 0) {
-    const evt = new CustomEvent('show-choice');
-    document.dispatchEvent(evt);
   }
 }

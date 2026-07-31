@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { initAudio, initMusic, startMusic, stopMusic, updateMusic, setMusicVolume } from '../audio.js';
+import { initAudio, initMusic, startMusic, stopMusic, updateMusic, setMusicVolume, suspendAudio, resumeAudio } from '../audio.js';
 
 describe('Audio System', () => {
   beforeEach(() => {
@@ -56,5 +56,14 @@ describe('Audio System', () => {
     // The generateSecondTrack has try-catch and returns null on failure
     // initMusic should still succeed
     expect(() => initMusic()).not.toThrow();
+  });
+
+  it('suspendAudio suspends the AudioContext and resumeAudio resumes it', () => {
+    initAudio();
+    const ctx = window.__lastAudioCtx;
+    suspendAudio();
+    expect(ctx.state).toBe('suspended');
+    resumeAudio();
+    expect(ctx.state).toBe('running');
   });
 });

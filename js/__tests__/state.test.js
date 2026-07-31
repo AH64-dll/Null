@@ -18,7 +18,6 @@ describe('state', () => {
     expect(state.combo).toBe(0);
     expect(state.comboTimer).toBe(0);
     expect(state.comboMilestones).toBeInstanceOf(Set);
-    expect(state.announcedMilestones).toBeInstanceOf(Set);
     expect(state.screenShake).toBe(0);
     expect(state.screenShakeX).toBe(0);
     expect(state.screenShakeY).toBe(0);
@@ -36,12 +35,24 @@ describe('state', () => {
     expect(state.maxEnemies).toBe(5);
     expect(state.gameRunning).toBe(false);
     expect(state.gameOver).toBe(false);
-    expect(state.parryCount).toBe(0);
     expect(state.selectedChar).toBe('0');
     expect(state.gameMode).toBe('normal');
-    expect(state.restDuration).toBe(6);
+    expect(state.restDuration).toBe(2);
     expect(state.fragmentsPickedUp).toBeNull();
     expect(state.unlockedAchievements).toBeNull();
+  });
+
+  it('declares the hazard-system state (contract)', () => {
+    expect(state._pillarTimer).toBe(0);
+    expect(state.pillarZones).toEqual([]);
+    expect(state._gridTimer).toBe(0);
+    expect(state.gridState).toEqual([]);
+    expect(state._gravityTimer).toBe(0);
+    expect(state.gravityWells).toEqual([]);
+    expect(state._arenaTimer).toBe(0);
+    expect(state._arenaPhase).toBe('expanding');
+    expect(state._arenaMargin).toBe(0);
+    expect(state._heartbeatTimer).toBe(0);
   });
 
   it('has numeric highScore', () => {

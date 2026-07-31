@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { BombProjectile, FloatingText } from '../effects.js';
 import { Boss } from '../boss.js';
+import { Camera } from '../camera.js';
+import { Enemy } from '../enemy.js';
 import { state } from '../state.js';
 import { Player } from '../player.js';
+import { initGame } from '../main.js';
 
 describe('C6: BombProjectile AoE damage to enemies', () => {
   beforeEach(() => {
@@ -52,55 +56,6 @@ describe('C7: BombProjectile emoji rendering', () => {
   });
 });
 
-describe('N5: state.dps tracking', () => {
-  beforeEach(() => {
-    state.dps = 0;
-    state.damageDealtThisSecond = 0;
-    state.dpsTimer = 0;
-  });
-
-  it('state.dps exists and is zero initially', () => {
-    expect(state.dps).toBe(0);
-  });
-});
-
-describe.skip('N6: Relic swap header restoration — REMOVED: relics disabled', () => {
-  beforeEach(() => {
-    document.getElementById('choice-screen')?.classList.add('hidden');
-    const header = document.getElementById('choice-header');
-    if (header) header.textContent = '';
-    if (header) delete header._origText;
-    state.player = new Player('0');
-  });
-
-  it.skip('showRelicSwapScreen saves and restores header text', async () => {
-    const { showRelicSwapScreen, hideChoiceScreen } = await import('../ui.js');
-    const header = document.getElementById('choice-header');
-    header.textContent = 'ORIGINAL HEADER';
-
-    // Mock player with relics to trigger the swap screen
-    const relic1 = { id: 'test1', name: 'Test1', desc: 'desc1', symbol: 'T1' };
-    state.player.relics.push(relic1);
-
-    // Add a second relic since MAX_RELICS is 5, need to trigger swap
-    // But we just need to verify the _origText mechanism
-    showRelicSwapScreen({ id: 'new', name: 'New', desc: 'desc', symbol: 'N' });
-
-    // After showing swap screen, header should have swap text
-    expect(header.textContent).toBe('CHOOSE A RELIC TO REPLACE');
-    expect(header._origText).toBe('ORIGINAL HEADER');
-
-    // Simulate clicking a relic card to swap
-    const firstCard = document.querySelector('.choice-card');
-    if (firstCard) firstCard.click();
-
-    // Now header should be restored
-    if (header._origText) {
-      // If hideSpecializationChoiceScreen was called, check for restoration
-    }
-  });
-});
-
 describe('Boss wave 10 value drain respects invincibility', () => {
   beforeEach(() => {
     state.player = new Player('0');
@@ -144,5 +99,195 @@ describe('state.hazards is dead code', () => {
     // hazards is dead code - Boss has its own this.hazards
     // The state.hazards array is never referenced
     expect(state).not.toHaveProperty('hazards');
+  });
+});
+
+describe('B8: Camera FX decay is frame-rate independent', () => {
+  beforeEach(() => {
+    state.accessibilityMode = false;
+    state.screenShake = 0;
+    state.screenShakeX = 0;
+    state.screenShakeY = 0;
+    state.cameraZoom = 0;
+    state.flashAlpha = 0;
+  });
+
+  it('decays shake/zoom/flash identically at 60fps and 144fps', () => {
+    state.screenShake = 5;
+    state.cameraZoom = 2;
+    state.flashAlpha = 0.6;
+    for (let i = 0; i < 60; i++) Camera.update(1 / 60);
+    const slow = { shake: state.screenShake, zoom: state.cameraZoom, flash: state.flashAlpha };
+
+    state.screenShake = 5;
+    state.cameraZoom = 2;
+    state.flashAlpha = 0.6;
+    for (let i = 0; i < 144; i++) Camera.update(1 / 144);
+
+    expect(Math.abs(slow.zoom - state.cameraZoom)).toBeLessThan(0.001);
+    expect(Math.abs(slow.flash - state.flashAlpha)).toBeLessThan(0.001);
+    expect(Math.abs(slow.shake - state.screenShake)).toBeLessThan(0.001);
+  });
+
+  it('accessibility mode leaves no screen-shake offset leak', () => {
+    state.accessibilityMode = true;
+    state.screenShake = 8;
+    state.screenShakeX = 25;
+    state.screenShakeY = -25;
+
+    Camera.update(1 / 60);
+
+    expect(state.screenShakeX).toBe(0);
+    expect(state.screenShakeY).toBe(0);
+    expect(state.screenShake).toBe(0);
+    expect(state.cameraZoom).toBe(0);
+  });
+});
+
+describe('B8: flash renders above the background (screen pass)', () => {
+  beforeEach(() => {
+    state.accessibilityMode = false;
+    state.screenShake = 0;
+    state.screenShakeX = 0;
+    state.screenShakeY = 0;
+    state.cameraZoom = 0;
+    state.flashAlpha = 0;
+  });
+
+  it('Camera.apply no longer paints the full-screen flash fill', () => {
+    state.flashAlpha = 0.5;
+    const calls = [];
+    const fakeCtx = {
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      scale: () => {},
+      fillRect: (...args) => calls.push(args),
+      fillStyle: '',
+    };
+
+    Camera.apply(fakeCtx);
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it('main.js paints the flash in the screen pass after Camera.reset', () => {
+    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const resetIdx = src.indexOf('Camera.reset(ctx)');
+    const flashFill = 'rgba(255,255,255,${state.flashAlpha})';
+    const flashIdx = src.indexOf(flashFill);
+    const screenUIIdx = src.indexOf('drawScreenUI();');
+
+    expect(resetIdx).toBeGreaterThan(-1);
+    expect(flashIdx).toBeGreaterThan(resetIdx);
+    expect(screenUIIdx).toBeGreaterThan(flashIdx);
+  });
+});
+
+describe('Dodge slow-mo: black & white world, no radial webs', () => {
+  it('removes the cream tint and radial web lines from the screen pass', () => {
+    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    expect(src).not.toContain('rgba(245, 240, 230');
+    expect(src).not.toContain('i < 24');
+  });
+
+  it('applies a grayscale canvas filter to the world draw during dilation', () => {
+    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const grayscaleIdx = src.indexOf("ctx.filter = 'grayscale(1)'");
+    const drawIdx = src.indexOf('    draw();');
+    const noneIdx = src.indexOf("ctx.filter = 'none'");
+    expect(grayscaleIdx).toBeGreaterThan(-1);
+    expect(grayscaleIdx).toBeLessThan(drawIdx);
+    expect(drawIdx).toBeLessThan(noneIdx);
+    expect(src.slice(0, grayscaleIdx)).toContain('state.perfectDodgeTimeDilation > 0');
+  });
+
+  it('keeps a CRT scanline + blue-tint fallback in the screen pass', () => {
+    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const blueIdx = src.indexOf('rgba(80, 140, 255, 0.06)');
+    const scanlineIdx = src.indexOf('rgba(0, 0, 0, 0.12)');
+    const screenUIIdx = src.indexOf('drawScreenUI();');
+    expect(blueIdx).toBeGreaterThan(screenUIIdx);
+    expect(scanlineIdx).toBeGreaterThan(blueIdx);
+    expect(src).toContain('ctx.fillRect(0, y, W, 2)');
+  });
+});
+
+describe('B8: FloatingText layout slots are assigned at spawn and stable', () => {
+  it('assigns bounded horizontal slots to overlapping spawns and never re-shuffles them', () => {
+    state.floatingTexts = [];
+    const a = new FloatingText(100, 100, 'A', '#fff', 1.0, null, 18);
+    state.floatingTexts.push(a);
+    const b = new FloatingText(100, 100, 'B', '#fff', 1.0, null, 18);
+    state.floatingTexts.push(b);
+
+    expect(a._offsetX).toBe(0);
+    expect(b._offsetX).not.toBe(0);
+    expect(Math.abs(a._offsetX)).toBeLessThanOrEqual(40);
+    expect(Math.abs(b._offsetX)).toBeLessThanOrEqual(40);
+    expect(Math.abs(a._offsetX - b._offsetX)).toBeGreaterThanOrEqual(8);
+
+    const drawSrc = FloatingText.prototype.draw.toString();
+    expect(drawSrc).toContain('this._offsetX');
+    expect(drawSrc).not.toContain('floatingTexts');
+
+    const bOffset = b._offsetX;
+    for (let i = 0; i < 30; i++) {
+      a.update(1 / 60);
+      b.update(1 / 60);
+    }
+    expect(a._offsetX).toBe(0);
+    expect(b._offsetX).toBe(bOffset);
+  });
+});
+
+describe('B8: initGame resets all camera FX', () => {
+  it('clears shake, zoom, vignette, dilation, and pause on restart', () => {
+    state.screenShake = 12;
+    state.screenShakeX = 33;
+    state.screenShakeY = -22;
+    state.cameraZoom = 2;
+    state.vignetteAlpha = 0.5;
+    state.perfectDodgeTimeDilation = 0.4;
+    state.flashAlpha = 0.7;
+    state.paused = true;
+
+    initGame();
+
+    expect(state.screenShake).toBe(0);
+    expect(state.screenShakeX).toBe(0);
+    expect(state.screenShakeY).toBe(0);
+    expect(state.cameraZoom).toBe(0);
+    expect(state.vignetteAlpha).toBe(0);
+    expect(state.perfectDodgeTimeDilation).toBe(0);
+    expect(state.flashAlpha).toBe(0);
+    expect(state.paused).toBe(false);
+  });
+});
+
+describe('B3: explosive enemy AoE detonation', () => {
+  beforeEach(() => {
+    state.enemies = [];
+    state.particles = [];
+    state.floatingTexts = [];
+    state.pickups = [];
+    state.powerups = [];
+    state.player = new Player('0');
+    state.screenShake = 0;
+  });
+
+  it('explode() deals AoE damage to the player in range and kills the enemy', () => {
+    const e = new Enemy(5, 400, 350, 'explosive');
+    state.player.hp = 70;
+    e.explode();
+    expect(state.player.hp).toBeLessThan(70);
+    expect(e.dead).toBe(true);
+  });
+
+  it('does not damage the player outside the 160px radius', () => {
+    const e = new Enemy(5, 100, 100, 'explosive');
+    state.player.hp = 70;
+    e.explode();
+    expect(state.player.hp).toBe(70);
   });
 });

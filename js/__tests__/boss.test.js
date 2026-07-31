@@ -65,3 +65,51 @@ describe('Boss', () => {
     expect(state.bossesDefeated).toBe(1);
   });
 });
+
+describe('Wave 15 split boss reward', () => {
+  beforeEach(() => {
+    state.player = new Player('0');
+    state.enemies = [];
+    state.particles = [];
+    state.floatingTexts = [];
+    state.pickups = [];
+    state.wave = 15;
+    state.kills = 0;
+    state.score = 0;
+    state.bossesDefeated = 0;
+    state.bossActive = true;
+  });
+
+  it('grants absorb/score exactly once across the split copies', () => {
+    const b = new Boss(50, 200, 200, 15);
+    state.enemies.push(b);
+    state.player.value = 0;
+
+    b.takeDamage(500, state.player); // hp 250 = half of 500
+    b.update(0.1); // triggers the split
+
+    const copies = state.enemies.filter(e => e instanceof Boss && e !== b);
+    expect(copies.length).toBe(2);
+    expect(state.score).toBeGreaterThan(0); // granted once at split
+
+    const scoreAfterSplit = state.score;
+    const valueAfterSplit = state.player.value;
+    for (const c of copies) c.takeDamage(99999, state.player);
+
+    expect(state.score).toBe(scoreAfterSplit);
+    expect(state.player.value).toBe(valueAfterSplit);
+    expect(state.kills).toBe(1);
+    expect(state.bossesDefeated).toBe(1);
+  });
+
+  it('boss movement covers the same distance at 60fps and 144fps', () => {
+    state.player.x = 700;
+    state.player.y = 300;
+    const a = new Boss(50, 400, 300, 5);
+    const b = new Boss(50, 400, 300, 5);
+    for (let i = 0; i < 60; i++) a.update(1 / 60);
+    for (let i = 0; i < 144; i++) b.update(1 / 144);
+    expect(Math.abs(a.x - b.x)).toBeLessThan(2);
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+  });
+});

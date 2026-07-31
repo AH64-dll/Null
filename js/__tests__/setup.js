@@ -7,7 +7,10 @@ document.body.appendChild(canvas);
 
 // Mock AudioContext
 window.AudioContext = function() {
-  return {
+  const ctx = {
+    state: 'running',
+    suspend() { ctx.state = 'suspended'; },
+    resume() { ctx.state = 'running'; },
     createOscillator: () => ({
       type: '',
       frequency: { setValueAtTime: () => {} },
@@ -22,6 +25,8 @@ window.AudioContext = function() {
     destination: {},
     currentTime: 0,
   };
+  window.__lastAudioCtx = ctx;
+  return ctx;
 };
 window.webkitAudioContext = window.AudioContext;
 
@@ -35,7 +40,7 @@ window.localStorage = {
 };
 
 // UI elements needed during imports
-['start-screen', 'game-over', 'choice-screen'].forEach(id => {
+['start-screen', 'game-over', 'choice-screen', 'accessibility-toggle'].forEach(id => {
   const el = document.createElement('div');
   el.id = id;
   el.className = 'hidden';
@@ -49,7 +54,11 @@ window.localStorage = {
  'high-score', 'epilogue-text', 'choice-header', 'choice-cards', 'best-wave-display',
  'character-cards', 'codex-entries', 'achievement-list',
  'daily-seed-display', 'achievements-viewer', 'character-select',
- 'codex-viewer'
+ 'codex-viewer',
+ 'boss-nameplate', 'boss-nameplate-symbol', 'boss-nameplate-name',
+ 'boss-hp-container', 'boss-hp-bar',
+ 'key-bindings-panel', 'key-bindings-list', 'show-key-bindings',
+ 'close-keys-btn', 'reset-keys-btn'
 ].forEach(id => {
   const el = document.createElement('div');
   el.id = id;

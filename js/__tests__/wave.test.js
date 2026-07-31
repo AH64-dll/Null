@@ -42,44 +42,22 @@ describe('Wave progression', () => {
     // At wave 5, spawnBoss is called which sets bossActive=true
   });
 
-  it.skip('unlocks multiply operator at wave 3 — REMOVED: operators disabled', async () => {
-    const { startWave } = await import('../wave.js');
-    state.wave = 0;
-    startWave(); // wave 1
-    startWave(); // wave 2
-    expect(state.player.operators).not.toContain('multiply');
-    startWave(); // wave 3
-    expect(state.player.operators).toContain('multiply');
-  });
-
-  it.skip('unlocks subtract operator at wave 6 — REMOVED: operators disabled', async () => {
-    const { startWave } = await import('../wave.js');
-    state.wave = 0;
-    for (let i = 0; i < 6; i++) startWave();
-    expect(state.player.operators).toContain('subtract');
-  });
-
-  it.skip('unlocks divide operator at wave 9 — REMOVED: operators disabled', async () => {
-    const { startWave } = await import('../wave.js');
-    state.wave = 0;
-    for (let i = 0; i < 9; i++) startWave();
-    expect(state.player.operators).toContain('divide');
-  });
-
-  it.skip('unlocks equals operator at wave 12 — REMOVED: operators disabled', async () => {
-    const { startWave } = await import('../wave.js');
-    state.wave = 0;
-    for (let i = 0; i < 12; i++) startWave();
-    expect(state.player.operators).toContain('equals');
-  });
-
-  it('endWave sets rest state and dispatches choice event', async () => {
+  it('endWave sets rest state and resets wave timer', async () => {
     const { endWave } = await import('../wave.js');
     state.wave = 3;
-    let choiceFired = false;
-    document.addEventListener('show-choice', () => { choiceFired = true; });
     endWave();
     expect(state.waveState).toBe('rest');
     expect(state.waveTimer).toBe(0);
+  });
+
+  it('rest lasts exactly restDuration — the 2s bar matches reality', async () => {
+    const { update } = await import('../main.js');
+    state.waveState = 'rest';
+    state.waveTimer = 0;
+    update(1.9);
+    expect(state.waveState).toBe('rest');
+    expect(state.restDuration).toBe(2);
+    update(0.3);
+    expect(state.waveState).toBe('active');
   });
 });

@@ -13,7 +13,6 @@ describe('WASD Movement', () => {
     player = new Player('0');
     state.player = player;
     player.x = 500;
-    player.y = 350;
   });
 
   it('player moves up when W is pressed', () => {

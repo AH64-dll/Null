@@ -5,6 +5,8 @@ export const Camera = {
   update(dt) {
     if (state.accessibilityMode) {
       state.screenShake = 0;
+      state.screenShakeX = 0;
+      state.screenShakeY = 0;
       state.cameraZoom = 0;
       state.flashAlpha = 0;
       return;
@@ -12,18 +14,18 @@ export const Camera = {
     if (state.screenShake > 0) {
       state.screenShakeX = (Math.random() - 0.5) * state.screenShake * 2;
       state.screenShakeY = (Math.random() - 0.5) * state.screenShake * 2;
-      state.screenShake *= 0.85;
+      state.screenShake *= Math.pow(0.85, dt * 60);
       if (state.screenShake < 0.1) state.screenShake = 0;
     } else {
       state.screenShakeX = 0;
       state.screenShakeY = 0;
     }
     if (state.cameraZoom > 0) {
-      state.cameraZoom *= 0.9;
+      state.cameraZoom *= Math.pow(0.9, dt * 60);
       if (state.cameraZoom < 0.001) state.cameraZoom = 0;
     }
     if (state.flashAlpha > 0) {
-      state.flashAlpha *= 0.9;
+      state.flashAlpha *= Math.pow(0.9, dt * 60);
       if (state.flashAlpha < 0.01) state.flashAlpha = 0;
     }
   },
@@ -35,10 +37,6 @@ export const Camera = {
       ctx.translate(cx, cy);
       ctx.scale(1 + state.cameraZoom, 1 + state.cameraZoom);
       ctx.translate(-cx, -cy);
-    }
-    if (state.flashAlpha > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${state.flashAlpha})`;
-      ctx.fillRect(0, 0, W, H);
     }
   },
   reset(ctx) {

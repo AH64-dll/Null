@@ -83,8 +83,14 @@ export class Boss {
     if (this.dead) return;
     playerRef = playerRef || state.player;
     this.dead = true;
-    
+
     const remainingBosses = state.enemies.filter(e => e instanceof Boss && !e.dead && e !== this);
+    if (this.splitTriggered) {
+      if (remainingBosses.length === 0) {
+        state.bossActive = false;
+      }
+      return;
+    }
     if (remainingBosses.length === 0) {
       state.bossActive = false;
     }
@@ -163,8 +169,8 @@ export class Boss {
     }
 
     if (this.charging) {
-      this.x += Math.cos(this.chargeDir) * this.speed * 4;
-      this.y += Math.sin(this.chargeDir) * this.speed * 4;
+      this.x += Math.cos(this.chargeDir) * this.speed * 4 * dt * 60;
+      this.y += Math.sin(this.chargeDir) * this.speed * 4 * dt * 60;
       this.chargeTimer -= dt;
       if (this.chargeTimer <= 0) this.charging = false;
     } else {
@@ -185,8 +191,8 @@ export class Boss {
         }
       }
       if (d > 0 && !this.charging) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
     }
 
@@ -227,6 +233,24 @@ export class Boss {
       }
       this.hp = 0;
       this.dead = true;
+      const absorbed = this.value * 3;
+      if (player) {
+        player.value += absorbed;
+        player.maxHp += absorbed * 0.2;
+      }
+      state.score += absorbed * 20;
+      state.kills++;
+      state.combo += 5;
+      state.comboTimer = 3;
+      state.bossesDefeated = (state.bossesDefeated || 0) + 1;
+      state.screenShake = 10;
+      state.flashAlpha = 0.6;
+      state.hitstop = 0.15;
+      state.cameraZoom = 2.0;
+      hideBossNameplate();
+      const defLine = BOSS_DEFEAT_LINES[15] || '...it returns to nothing.';
+      state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 90, defLine, '#777', 3.0, null, 16));
+      state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, `ABSORBED! +${absorbed}`, '#111', 2.5, null, 36));
       return true;
     }
 
@@ -261,7 +285,7 @@ export class Boss {
     this.y = Math.max(-60, Math.min(H + 60, this.y));
 
     const finalD = Math.hypot(player.x - this.x, player.y - this.y);
-    if (finalD < this.size * 0.4 + player.size * 0.3) {
+    if (finalD < this.size * 0.4 + player.size * 0.5) {
       if (!(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         if (bossWave === 10) {
           if (player.value > 0 && !(player.invincible > 0)) player.value = Math.max(0, player.value - this.damage * 0.5);

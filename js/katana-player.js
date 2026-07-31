@@ -3,7 +3,7 @@
 // no global gravity. Movement/feel values are PLACEHOLDERs flagged for tuning.
 
 import { ctx, W, H } from './canvas.js';
-import { rand, randInt, clamp, lerp, rng, effectiveValue } from './utils.js';
+import { rand, clamp, lerp, rng, effectiveValue } from './utils.js';
 import { Particle, SlashTrail, LaserTracer, ExpandingRing, FloatingText } from './effects.js';
 import { playDash, playGun, playPerfectDodge, playCounter, playCounterStinger, playHit, playKill, playSlash, playHitConfirm } from './audio.js';
 import { state } from './state.js';
@@ -20,13 +20,12 @@ export class KatanaPlayer {
   static DASH_IFRAME = 0.18;     // i-frames granted by dash (s)
   static JUMP_IFRAME = 0.12;     // i-frames while airborne (s)
   static PISTOL_CD = 0.18;       // pistol cooldown (s)
-  static SWORD_CD = 0.32;        // sword cooldown (s)
+  static SWORD_CD = 0.5;         // sword cooldown (s) — 360° area attack, slower to reuse
   static PISTOL_DMG = 14;        // base pistol damage (scaled by effectiveValue)
-  static SWORD_DMG = 18;         // base sword damage (scaled by effectiveValue)
+  static SWORD_DMG = 14;         // base sword damage — same as the pistol (scaled by effectiveValue)
   static COUNTER_BASE = 45;      // counter base damage
   static COUNTER_SCALE = 3.5;    // counter damage per effectiveValue
-  static SLASH_RADIUS = 70;      // melee hit radius
-  static SLASH_ARC = 0.6;        // melee half-arc (rad)
+  static SLASH_RADIUS = 120;     // melee hit radius — big area, full 360°
   static MOVE_SPEED = 3.4;       // top-down move speed
   static PERFECT_DODGE_WINDOW = 1.2;
   static DASH_NEAR_DIST = 65;    // enemy.size + this = perfect-dodge trigger range
@@ -34,13 +33,13 @@ export class KatanaPlayer {
   constructor(charId) {
     const charCfg = CHARACTERS[charId] || CHARACTERS['0'];
     this.charCfg = charCfg;
+    this.size = 40;
+    this.baseSize = 40;
     this.x = W / 2;
     this.y = H / 2;
     this.value = charCfg.startValue || 0;
-    this.maxHp = 70;
-    this.hp = 70;
-    this.size = 40;
-    this.baseSize = 40;
+    this.maxHp = 85;
+    this.hp = 85;
 
     // Movement feel (PLACEHOLDER — keep property name `speed` for wasd.test)
     this.speed = KatanaPlayer.MOVE_SPEED;
@@ -77,7 +76,11 @@ export class KatanaPlayer {
 
     // Buffs kept minimal (no relics/skills in this workstream)
     this.dmgBuff = 1;
+    this.dmgBuffTimer = 0;
+    this.speedBuff = 1;
+    this.speedBuffTimer = 0;
     this.shieldHp = 0;
+    this.dashHitSet = new Set();
   }
 
   update(dt) {
@@ -88,6 +91,25 @@ export class KatanaPlayer {
     this.invincible = Math.max(0, this.invincible - dt);
     this.perfectDodgeWindow = Math.max(0, this.perfectDodgeWindow - dt);
     this.attackDuration = Math.max(0, this.attackDuration - dt);
+
+    // Powerup buff decay
+    if (this.dmgBuffTimer > 0) {
+      this.dmgBuffTimer -= dt;
+      if (this.dmgBuffTimer <= 0) {
+        this.dmgBuffTimer = 0;
+        this.dmgBuff = 1;
+      }
+    }
+    if (this.speedBuffTimer > 0) {
+      this.speedBuffTimer -= dt;
+      if (this.speedBuffTimer <= 0) {
+        this.speedBuffTimer = 0;
+        this.speedBuff = 1;
+      }
+    }
+    if (this.charCfg && this.charCfg.phasing && this.dashTimer <= 0) {
+      this.phaseIntangible = false;
+    }
 
     // Z-hop physics
     if (this.jumping) {
@@ -128,8 +150,8 @@ export class KatanaPlayer {
       if (moveLeft.some(k => window.keys && window.keys[k])) dx = -1;
       if (moveRight.some(k => window.keys && window.keys[k])) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
-      this.x += dx * this.speed * dt * 60;
-      this.y += dy * this.speed * dt * 60;
+      this.x += dx * this.speed * (this.speedBuff || 1) * dt * 60;
+      this.y += dy * this.speed * (this.speedBuff || 1) * dt * 60;
     }
 
     // Clamp to arena
@@ -161,8 +183,7 @@ export class KatanaPlayer {
 
   shootPistol(angle) {
     if (this.perfectDodgeWindow > 0) {
-      this.executeCounter(angle);
-      return true;
+      if (this.executeCounter(angle)) return true;
     }
     if (this.pistolCooldown > 0) return false;
     this.pistolCooldown = KatanaPlayer.PISTOL_CD;
@@ -205,7 +226,8 @@ export class KatanaPlayer {
     playGun();
 
     if (nearest) {
-      const dmg = KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3;
+      const mult = (this.dmgBuff || 1) * (this.charCfg && this.charCfg.doubleDmg ? 2 : 1);
+      const dmg = (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * mult;
       nearest.takeDamage(dmg, this);
       playHit();
       if (nearest.dead) {
@@ -218,12 +240,11 @@ export class KatanaPlayer {
 
   swingSword(angle) {
     if (this.perfectDodgeWindow > 0) {
-      this.executeCounter(angle);
-      return true;
+      if (this.executeCounter(angle)) return true;
     }
     if (this.swordCooldown > 0) return false;
     this.swordCooldown = KatanaPlayer.SWORD_CD;
-    this.attackDuration = 0.2;
+    this.attackDuration = 0.28;
     this.slashAngle = angle;
 
     if (typeof playSlash === 'function') playSlash();
@@ -231,19 +252,15 @@ export class KatanaPlayer {
 
     state.particles.push(new SlashTrail(this.x, this.y, angle, this.slashRadius, 1.2, '#00e5ff'));
 
-    // arc hit-test
+    // full 360° hit test: every non-dead enemy within radius, once per swing
     const r = this.slashRadius;
     let hit = false;
     for (const enemy of [...state.enemies]) {
       if (enemy.dead) continue;
       const d = Math.hypot(enemy.x - this.x, enemy.y - this.y);
       if (d < r + enemy.size * 0.5) {
-        const enemyAngle = Math.atan2(enemy.y - this.y, enemy.x - this.x);
-        let diff = enemyAngle - angle;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) > KatanaPlayer.SLASH_ARC) continue;
-        const dmg = KatanaPlayer.SWORD_DMG + effectiveValue(this.value) * 0.4;
+        const mult = (this.dmgBuff || 1) * (this.charCfg && this.charCfg.doubleDmg ? 2 : 1);
+        const dmg = (KatanaPlayer.SWORD_DMG + effectiveValue(this.value) * 0.2) * mult;
         enemy.takeDamage(dmg, this);
         playHit();
         hit = true;
@@ -267,7 +284,7 @@ export class KatanaPlayer {
         if (d < minDist) { minDist = d; target = e; }
       }
     }
-    if (!target) return;
+    if (!target) return false;
 
     this.perfectDodgeWindow = 0;
     state.perfectDodgeTimeDilation = 0;
@@ -307,6 +324,7 @@ export class KatanaPlayer {
       this.killCounter++;
       this.spawnKillFinisher(target.x, target.y);
     }
+    return true;
   }
 
   // ── Kill finisher: built only from existing primitives ──────────────────
@@ -333,13 +351,19 @@ export class KatanaPlayer {
     if (this.dashCooldown > 0 || this.dashTimer > 0) return;
     this.dashCooldown = KatanaPlayer.DASH_CD;
     this.dashTimer = KatanaPlayer.DASH_TIME;
+    this.dashHitSet = new Set();
 
     const keys = window.keys || {};
+    const kb = window.keyBindings || {};
+    const moveUp = kb.moveUp || ['w', 'arrowup'];
+    const moveDown = kb.moveDown || ['s', 'arrowdown'];
+    const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
+    const moveRight = kb.moveRight || ['d', 'arrowright'];
     let dx = 0, dy = 0;
-    if (keys['w'] || keys['arrowup']) dy = -1;
-    if (keys['s'] || keys['arrowdown']) dy = 1;
-    if (keys['a'] || keys['arrowleft']) dx = -1;
-    if (keys['d'] || keys['arrowright']) dx = 1;
+    if (moveUp.some(k => keys[k])) dy = -1;
+    if (moveDown.some(k => keys[k])) dy = 1;
+    if (moveLeft.some(k => keys[k])) dx = -1;
+    if (moveRight.some(k => keys[k])) dx = 1;
 
     let angle;
     if (dx !== 0 || dy !== 0) {
@@ -352,6 +376,7 @@ export class KatanaPlayer {
     this.dashing = true;
     this.dashTrail.push({ x: this.x, y: this.y, alpha: 0.5 });
     this.invincible = Math.max(this.invincible, KatanaPlayer.DASH_IFRAME);
+    if (this.charCfg && this.charCfg.phasing) this.phaseIntangible = true;
 
     // Perfect dodge check
     let closeEnemy = null;
@@ -400,8 +425,30 @@ export class KatanaPlayer {
 
   // ── Damage ────────────────────────────────────────────────────────────────
   takeDamage(dmg) {
-    if (this.invincible > 0 || this.dashTimer > 0 || this.jumping) return;
-    this.hp -= dmg;
+    if (this.invincible > 0 || this.dashTimer > 0) return;
+    if (this.shieldHp > 0) {
+      const absorbed = Math.min(this.shieldHp, dmg);
+      this.shieldHp -= absorbed;
+      dmg -= absorbed;
+      if (dmg <= 0) return;
+    }
+    if (this.charCfg && this.charCfg.valueHp) {
+      this.value -= dmg;
+      if (this.value < 0) {
+        this.hp += this.value;
+        this.value = 0;
+        if (this.hp <= 0) {
+          this.hp = 0;
+          state.gameOver = true;
+        }
+      }
+    } else {
+      this.hp -= dmg;
+      if (this.hp <= 0) {
+        this.hp = 0;
+        state.gameOver = true;
+      }
+    }
     this.invincible = 0.3;
     for (let i = 0; i < 10; i++) {
       state.particles.push(new Particle(
@@ -410,20 +457,6 @@ export class KatanaPlayer {
         rand(2, 5), '#c44', rand(0.3, 0.7)
       ));
     }
-    if (this.hp <= 0) {
-      this.hp = 0;
-      state.gameOver = true;
-    }
-  }
-
-  // Relics removed in this workstream
-  hasRelic(id) {
-    return false;
-  }
-
-  // Kept for main.js compatibility; sword hit-testing is inline in swingSword().
-  checkSlashHit() {
-    // no-op placeholder; swingSword handles melee damage directly
   }
 
   // ── Draw (reuses old Player aesthetic: bold serif '0' glyph + primitives) ─
@@ -513,7 +546,11 @@ export class KatanaPlayer {
     ctx.fillStyle = `rgb(${lerp(30, 200, t)},${lerp(30, 160, t)},${lerp(30, 50, t)})`;
 
     ctx.save();
-    if (!this.dashing && !this.slashActive) {
+    if (this.slashActive) {
+      // body visibly twists during the 360° spin: squash-stretch wobble
+      const wob = Math.sin((1 - this.attackDuration / 0.28) * Math.PI);
+      ctx.scale(1 + wob * 0.18, 1 - wob * 0.18);
+    } else if (!this.dashing) {
       const breathe = 1 + Math.sin(Date.now() * 0.003) * 0.015;
       ctx.scale(breathe, breathe);
     }
@@ -552,19 +589,37 @@ export class KatanaPlayer {
     if (this.slashActive) {
       ctx.save();
       ctx.translate(this.x, this.y - this.z);
-      const startA = this.slashAngle - 0.6;
-      const endA = this.slashAngle + 0.6;
-      ctx.strokeStyle = `rgba(0,0,0,${this.attackDuration * 2})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, this.slashRadius, startA, endA);
-      ctx.stroke();
+      // spin progress: full 2π over the 0.28s swing
+      const progress = 1 - this.attackDuration / 0.28;
+      const spin = this.slashAngle + progress * Math.PI * 2;
 
-      ctx.strokeStyle = `rgba(0,0,0,${this.attackDuration * 1.5})`;
-      ctx.lineWidth = 1;
+      // sweep trail: translucent wedge from the swing start to the current blade
       ctx.beginPath();
-      ctx.arc(0, 0, this.slashRadius + 5, startA, endA);
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, this.slashRadius, this.slashAngle, spin);
+      ctx.fillStyle = 'rgba(0,229,255,0.15)';
+      ctx.fill();
+
+      // katana blade: bright steel edge sweeping from the hand (34px) outward
+      ctx.save();
+      ctx.rotate(spin);
+      ctx.lineCap = 'round';
+      ctx.shadowColor = '#00e5ff';
+      ctx.shadowBlur = 15;
+      ctx.strokeStyle = 'rgba(180,240,255,0.9)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(34, 0);
+      ctx.lineTo(89, 0);
       ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(34, 0);
+      ctx.lineTo(89, 0);
+      ctx.stroke();
+      ctx.restore();
       ctx.restore();
     }
   }

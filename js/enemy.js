@@ -7,10 +7,8 @@ import { BARKS, SHAKE_MAP, LEDGER_FRAGMENTS } from '../data/lore.js';
 import { playHit, playKill, playBlock, playExplosion } from './audio.js';
 import { state } from './state.js';
 import { Pickup, Powerup, LedgerFragmentPickup } from './powerups.js';
-import { emit } from './events.js';
-import { SCALING, INFINITY_MAX_GENERATIONS, MAX_ENEMIES_HARD_CAP, getClass, getHpMult, getDamageMult, pickEnemyType } from './enemy-utils.js';
+import { INFINITY_MAX_GENERATIONS, MAX_ENEMIES_HARD_CAP, getClass, getHpMult, getDamageMult, pickEnemyType } from './enemy-utils.js';
 export { getHpMult };
-
 export class Enemy {
   constructor(value, x, y, forcedType) {
     this.x = x; this.y = y;
@@ -18,116 +16,54 @@ export class Enemy {
     this.type = forcedType || pickEnemyType(state.wave);
     this.anomaly = null;
     this.origType = this.type;
-    if (this.type === 'fast') {
-      this.hp = value + 2;
-      this.speed = 1.95 + Math.min(value * 0.039, 2.6);
-      this.size = 20 + Math.min(value * 0.3, 20);
-    } else if (this.type === 'tank') {
-      this.hp = value * 4 + 10;
-      this.speed = 0.39 + Math.min(value * 0.013, 1.04);
-      this.size = 32 + Math.min(value * 0.6, 40);
-    } else if (this.type === 'shooter') {
-      this.hp = value * 1.5 + 3;
-      this.speed = 0.52 + Math.min(value * 0.0195, 1.04);
-      this.size = 22 + Math.min(value * 0.4, 25);
-      this.shootTimer = 1.0 + rand(0, 1);
-      this.preferredDist = 200 + rand(0, 100);
-    } else if (this.type === 'splitter') {
-      this.hp = value * 1.5 + 2;
-      this.speed = 0.78 + Math.min(value * 0.026, 1.3);
-      this.size = 28 + Math.min(value * 0.4, 25);
-    } else if (this.type === 'fraction') {
-      this.hp = value * 2 + 3;
-      this.speed = 0.65 + Math.min(value * 0.0195, 1.3);
-      this.size = 24 + Math.min(value * 0.4, 25);
-      this.splitThreshold = 0.5;
-      this.splitCount = 3;
+    const def = ENEMY_TYPES.find((t) => t.id === this.type) || ENEMY_TYPES[0];
+    this.hp = value * def.hpMult + def.hpFlat;
+    this.speed = def.speedMin + Math.min(value * def.speedScale, def.speedCap);
+    this.size = def.sizeBase + Math.min(value * def.sizeScale, def.sizeCap);
+    if (this.type === 'shooter' || this.type === 'kRanged') {
+      this.shootTimer = def.shootInterval + rand(0, def.shootIntervalRand);
+      this.preferredDist = def.preferredDistMin + rand(0, def.preferredDistRange);
+    } else if (this.type === 'splitter' || this.type === 'fraction') {
+      this.splitThreshold = def.splitThreshold;
+      this.splitCount = def.splitCount;
     } else if (this.type === 'negative') {
-      this.hp = value * 2 + 5;
-      this.speed = 0;
-      this.size = 28 + Math.min(value * 0.5, 30);
-      this.drainRadius = 80;
-      this.drainRate = 0.5 + Math.min(value * 0.02, 2);
+      this.drainRadius = def.drainRadius;
+      this.drainRate = def.drainRateMin + Math.min(value * def.drainRateScale, def.drainRateCap);
     } else if (this.type === 'imaginary') {
-      this.hp = value * 1.5 + 3;
-      this.speed = 1.3 + Math.min(value * 0.026, 1.95);
-      this.size = 22 + Math.min(value * 0.3, 20);
-      this.phaseInterval = 0.9;
+      this.phaseInterval = def.phaseInterval;
       this.phaseTimer = 0;
     } else if (this.type === 'prime') {
-      this.hp = value * 3 + 8;
-      this.speed = 0.52 + Math.min(value * 0.0195, 1.04);
-      this.size = 30 + Math.min(value * 0.5, 30);
-      this.comboRequired = 3;
+      this.comboRequired = def.comboRequired;
       this.comboCount = 0;
       this.vulnerableTimer = 0;
       this.primeHitBy = new Set();
+      this.primeTimer = 0;
     } else if (this.type === 'exponent') {
-      this.hp = value * 1.5 + 3;
-      this.speed = 0.39 + Math.min(value * 0.013, 0.78);
-      this.size = 22 + Math.min(value * 0.3, 20);
       this.growthTimer = 0;
-      this.growthInterval = 4.0;
-      this.growthFactor = 1.25;
+      this.growthInterval = def.growthInterval;
+      this.growthFactor = def.growthFactor;
       this.growthCount = 0;
     } else if (this.type === 'infinity') {
-      this.hp = value * 4 + 10;
-      this.speed = 0.39 + Math.min(value * 0.013, 0.78);
-      this.size = 35 + Math.min(value * 0.5, 35);
       this.splitGenerations = INFINITY_MAX_GENERATIONS;
       this.generation = 0;
     } else if (this.type === 'shield') {
-      this.hp = value * 3 + 8;
-      this.shieldHp = 40 + value * 2;
+      this.shieldHp = def.shieldHpMin + value * def.shieldHpScale;
       this.maxShieldHp = this.shieldHp;
-      this.speed = 0.52 + Math.min(value * 0.0195, 1.3);
-      this.size = 28 + Math.min(value * 0.5, 32);
     } else if (this.type === 'dasher') {
-      this.hp = value * 2 + 4;
-      this.speed = 0.8 + Math.min(value * 0.025, 1.4);
-      this.size = 20 + Math.min(value * 0.4, 24);
-      this.dashTimer = rand(3, 5);
+      this.dashTimer = def.dashTimerMin + rand(0, def.dashTimerRand);
       this.dashWindup = 0;
       this.dashing = false;
-      this.dashRange = 120;
+      this.dashRange = def.dashRange;
     } else if (this.type === 'bomber') {
-      this.hp = value * 3 + 8;
-      this.speed = 0.3 + Math.min(value * 0.01, 0.6);
-      this.size = 26 + Math.min(value * 0.5, 30);
-      this.bombTimer = rand(4, 6);
+      this.bombTimer = def.bombTimerMin + rand(0, def.bombTimerRand);
     } else if (this.type === 'voidcaller') {
-      this.hp = value * 4 + 12;
-      this.speed = 0.5 + Math.min(value * 0.015, 0.9);
-      this.size = 28 + Math.min(value * 0.5, 32);
-      this.voidTimer = rand(6, 8);
-      this.isElite = true;
+      this.voidTimer = def.voidTimerMin + rand(0, def.voidTimerRand);
     } else if (this.type === 'explosive') {
-      this.hp = value * 1.2 + 3;
-      this.speed = 1.04 + Math.min(value * 0.0325, 2.34);
-      this.size = 24 + Math.min(value * 0.4, 26);
-      this.fuseTimer = 2.5;
+      this.fuseTimer = def.fuseTimer;
       this.ticking = false;
-    } else if (this.type === 'elite') {
-      this.hp = value * 6 + 25;
-      this.speed = 0.91 + Math.min(value * 0.026, 1.56);
-      this.size = 36 + Math.min(value * 0.7, 45);
-      this.isElite = true;
     } else if (this.type === 'kMelee') {
-      this.hp = value * 1.2 + 4;
-      this.speed = 1.6 + Math.min(value * 0.03, 2.2);
-      this.size = 20 + Math.min(value * 0.3, 22);
       this.meleeTimer = 0;
-      this.meleeCooldown = 0.8;
-    } else if (this.type === 'kRanged') {
-      this.hp = value * 1.8 + 3;
-      this.speed = 0.6 + Math.min(value * 0.018, 1.0);
-      this.size = 22 + Math.min(value * 0.4, 25);
-      this.shootTimer = 1.0 + rand(0, 1);
-      this.preferredDist = 220 + rand(0, 120);
-    } else {
-      this.hp = value * 2 + 5;
-      this.speed = 0.65 + Math.min(value * 0.026, 1.95);
-      this.size = 25 + Math.min(value * 0.5, 30);
+      this.meleeCooldown = def.meleeCooldown;
     }
     this.maxHp = this.hp;
     this.damage = (3 + value * 1.2) * 5;
@@ -200,7 +136,7 @@ export class Enemy {
   }
 
   takeDamage(dmg, playerRef) {
-    if (this.dead) return false;
+    if (this.dead || this.dissolveTimer > 0) return false;
     playerRef = playerRef || state.player;
 
     if (this.type === 'prime') {
@@ -212,11 +148,13 @@ export class Enemy {
         }
         this.comboCount++;
         if (this.comboCount < this.comboRequired) {
+          this.primeTimer = 1;
           state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `${this.comboCount}/${this.comboRequired}`, '#888', 0.5, null, 12));
           return false;
         }
         this.vulnerableTimer = 0.7;
         this.comboCount = 0;
+        this.primeTimer = 1;
         state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, 'BREACH', '#111', 0.8, null, 16));
       }
     }
@@ -236,7 +174,7 @@ export class Enemy {
       }
     }
 
-    if (this.type === 'imaginary' && this.phaseTimer > 0) {
+    if (this.type === 'imaginary' && this.phaseTimer > this.phaseInterval * 0.5) {
       return false;
     }
 
@@ -296,6 +234,7 @@ export class Enemy {
 
   die(playerRef) {
     if (this.dead) return;
+    this.dead = true;
     playerRef = playerRef || state.player;
 
     const shakeVal = SHAKE_MAP[this.origType] || 1;
@@ -375,13 +314,13 @@ export class Enemy {
     state.kills++;
     state.combo++;
     state.comboTimer = Math.max(state.comboTimer, 2);
-    if (playerRef.hasRelic && playerRef.hasRelic('leastCommonMult')) playerRef.dashCooldown = Math.max(0, playerRef.dashCooldown * 0.8);
 
     if (this.anomaly) {
-      state.screenShake = Math.min(this.value * 0.08, 8);
-      state.hitstop = 0.12;
-      state.flashAlpha = Math.max(state.flashAlpha || 0, 0.15);
-      for (let i = 0; i < 60; i++) {
+      // Bounded anomaly kill feedback: no full-screen flash, 50ms hitstop tick,
+      // shake capped at 4, and a compact dark burst (was 68 particles).
+      state.screenShake = Math.min(this.value * 0.08, 4);
+      state.hitstop = Math.max(state.hitstop || 0, 0.05);
+      for (let i = 0; i < 6; i++) {
         const a = rand(0, Math.PI * 2);
         const spd = rand(5, 15);
         state.particles.push(new Particle(
@@ -390,8 +329,8 @@ export class Enemy {
           rand(3, 10), ['#222','#444','#666','#888','#111'][randInt(0, 4)], rand(0.8, 2.0)
         ));
       }
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
         state.particles.push(new Particle(
           this.x + Math.cos(a) * 5, this.y + Math.sin(a) * 5,
           Math.cos(a) * rand(8, 16), Math.sin(a) * rand(8, 16),
@@ -400,8 +339,8 @@ export class Enemy {
       }
     }
 
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
       state.particles.push(new Particle(
         this.x, this.y,
         Math.cos(a) * (1 + this.value * 0.1),
@@ -410,7 +349,7 @@ export class Enemy {
       ));
     }
 
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 8; i++) {
       const a = rand(0, Math.PI * 2);
       const spd = rand(2, 8);
       state.particles.push(new Particle(
@@ -437,7 +376,9 @@ export class Enemy {
       ));
     }
 
-    const digits = String(absorbed).split('');
+    // Only the two most significant absorbed digits (a couple of glyphs is
+    // enough to read the absorb — was one glyph per digit, up to 6).
+    const digits = String(absorbed).split('').slice(0, 2);
     for (let i = 0; i < digits.length; i++) {
       const glyph = new DigitGlyph(
         this.x + rand(-10, 10), this.y + rand(-20, -10) - i * 2,
@@ -448,7 +389,7 @@ export class Enemy {
       state.particles.push(glyph);
     }
 
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 4; i++) {
       state.particles.push(new AbsorbParticle(
         this.x + rand(-10, 10), this.y + rand(-10, 10), playerRef
       ));
@@ -479,14 +420,33 @@ export class Enemy {
     this.dissolveTimer = 0.4;
   }
 
+  explode() {
+    if (this.dead) return;
+    this.dead = true;
+    this.dissolveTimer = 0;
+    const range = 160;
+    const player = state.player;
+    if (player && Math.hypot(player.x - this.x, player.y - this.y) < range + player.size * 0.5) {
+      player.takeDamage(this.damage * 2);
+    }
+    state.screenShake = Math.min(state.screenShake + 4, 8);
+    state.flashAlpha = Math.max(state.flashAlpha || 0, 0.2);
+    for (let i = 0; i < 20; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(
+        this.x, this.y,
+        Math.cos(a) * rand(4, 12), Math.sin(a) * rand(4, 12),
+        rand(3, 7), '#c44', rand(0.3, 0.7)
+      ));
+    }
+    state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, 'DETONATE', '#c44', 0.8, null, 16));
+  }
+
   update(dt) {
-    if (this.dead) return false;
+    if (this.dead && this.dissolveTimer <= 0) return false;
     if (this.dissolveTimer > 0) {
       this.dissolveTimer -= dt;
-      if (this.dissolveTimer <= 0) {
-        this.dissolveTimer = 0;
-        this.dead = true;
-      }
+      if (this.dissolveTimer <= 0) this.dissolveTimer = 0;
       return true;
     }
     this.hitFlash = Math.max(0, this.hitFlash - dt);
@@ -498,8 +458,8 @@ export class Enemy {
     this.approachTimer += dt;
 
     const wobbleAmp = this.type === 'shooter' || this.type === 'tank' ? 0.1 : 0.2;
-    this.x += Math.sin(this.wobble) * wobbleAmp;
-    this.y += Math.cos(this.wobble * 0.7) * wobbleAmp;
+    this.x += Math.sin(this.wobble) * wobbleAmp * dt * 60;
+    this.y += Math.cos(this.wobble * 0.7) * wobbleAmp * dt * 60;
 
     const player = state.player;
     if (!player) return true;
@@ -516,11 +476,11 @@ export class Enemy {
       this.shootTimer -= dt;
       if (d > 0) {
         if (d > this.preferredDist) {
-          this.x += (dx / d) * this.speed * 0.8;
-          this.y += (dy / d) * this.speed * 0.8;
+          this.x += (dx / d) * this.speed * 0.8 * dt * 60;
+          this.y += (dy / d) * this.speed * 0.8 * dt * 60;
         } else if (d < this.preferredDist * 0.5) {
-          this.x -= (dx / d) * this.speed * 0.6;
-          this.y -= (dy / d) * this.speed * 0.6;
+          this.x -= (dx / d) * this.speed * 0.6 * dt * 60;
+          this.y -= (dy / d) * this.speed * 0.6 * dt * 60;
         }
         this.angle = Math.atan2(dy, dx);
       }
@@ -559,19 +519,20 @@ export class Enemy {
         this.phaseTimer = this.phaseInterval;
       }
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.8;
     } else if (this.type === 'prime') {
       this.vulnerableTimer -= dt;
-      if (this.vulnerableTimer <= 0) {
+      this.primeTimer -= dt;
+      if (this.primeTimer <= 0) {
         this.comboCount = 0;
         this.primeHitBy = new Set();
       }
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.3;
     } else if (this.type === 'exponent') {
@@ -588,14 +549,14 @@ export class Enemy {
         }
       }
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.3;
     } else if (this.type === 'infinity') {
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.2;
     } else if (this.type === 'dasher') {
@@ -604,29 +565,46 @@ export class Enemy {
         this.dashWindup -= dt;
         if (this.dashWindup <= 0) {
           this.dashing = true;
+          this.dashSpeed = this.dashRange / 0.15;
           const pdx = player.x - this.x;
           const pdy = player.y - this.y;
           const pd = Math.hypot(pdx, pdy);
           if (pd > 0) {
-            this.x += (pdx / pd) * this.dashRange;
-            this.y += (pdy / pd) * this.dashRange;
+            this.dashTargetX = this.x + (pdx / pd) * this.dashRange;
+            this.dashTargetY = this.y + (pdy / pd) * this.dashRange;
+          } else {
+            this.dashTargetX = this.x;
+            this.dashTargetY = this.y;
           }
           for (let i = 0; i < 8; i++) {
             state.particles.push(new Particle(this.x, this.y, rand(-6, 6), rand(-6, 6), rand(2, 4), '#666', rand(0.2, 0.4)));
           }
-          this.dashing = false;
         }
+      } else if (this.dashing) {
+        const ddx = this.dashTargetX - this.x;
+        const ddy = this.dashTargetY - this.y;
+        const dd = Math.hypot(ddx, ddy);
+        const step = this.dashSpeed * dt * 60;
+        if (dd <= step) {
+          this.x = this.dashTargetX;
+          this.y = this.dashTargetY;
+          this.dashing = false;
+          this.dashTimer = rand(3, 5);
+        } else {
+          this.x += (ddx / dd) * step;
+          this.y += (ddy / dd) * step;
+        }
+        this.angle += dt * 0.5;
       } else {
         if (this.dashTimer <= 0) {
           this.dashTimer = rand(3, 5);
           this.dashWindup = 0.6;
         }
         if (d > 0) {
-          this.x += (dx / d) * this.speed;
-          this.y += (dy / d) * this.speed;
+          this.x += (dx / d) * this.speed * dt * 60;
+          this.y += (dy / d) * this.speed * dt * 60;
         }
       }
-      this.angle += dt * 0.5;
     } else if (this.type === 'bomber') {
       this.bombTimer -= dt;
       if (this.bombTimer <= 0) {
@@ -634,8 +612,8 @@ export class Enemy {
         state.projectiles.push(new BombProjectile(this.x, this.y, this.value));
       }
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.3;
     } else if (this.type === 'voidcaller') {
@@ -647,8 +625,8 @@ export class Enemy {
         state.projectiles.push(new BlackHoleZone(clamp(targetX, 30, W - 30), clamp(targetY, 30, H - 30), this.value));
       }
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.5;
     } else if (this.type === 'elite') {
@@ -678,8 +656,8 @@ export class Enemy {
           this.surgeCharge = 0.6;
         }
         if (d > 0) {
-          this.x += (dx / d) * this.speed;
-          this.y += (dy / d) * this.speed;
+          this.x += (dx / d) * this.speed * dt * 60;
+          this.y += (dy / d) * this.speed * dt * 60;
         }
         this.angle += dt * 0.5;
       }
@@ -687,8 +665,8 @@ export class Enemy {
       this.meleeCooldown -= dt;
       if (this.meleeTimer > 0) this.meleeTimer -= dt;
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.5;
       const reach = this.size + player.size * 0.5 + 6;
@@ -706,11 +684,11 @@ export class Enemy {
       this.shootTimer -= dt;
       if (d > 0) {
         if (d > this.preferredDist) {
-          this.x += (dx / d) * this.speed * 0.8;
-          this.y += (dy / d) * this.speed * 0.8;
+          this.x += (dx / d) * this.speed * 0.8 * dt * 60;
+          this.y += (dy / d) * this.speed * 0.8 * dt * 60;
         } else if (d < this.preferredDist * 0.5) {
-          this.x -= (dx / d) * this.speed * 0.6;
-          this.y -= (dy / d) * this.speed * 0.6;
+          this.x -= (dx / d) * this.speed * 0.6 * dt * 60;
+          this.y -= (dy / d) * this.speed * 0.6 * dt * 60;
         }
         this.angle = Math.atan2(dy, dx);
       }
@@ -720,10 +698,21 @@ export class Enemy {
         this.shootTimer = this.shootInterval || 1.8;
       }
       this.angle += dt * 0.3;
+    } else if (this.type === 'explosive') {
+      this.fuseTimer -= dt;
+      if (this.fuseTimer <= 0) {
+        this.explode();
+        return true;
+      }
+      if (d > 0) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.5;
     } else {
       if (d > 0) {
-        this.x += (dx / d) * this.speed;
-        this.y += (dy / d) * this.speed;
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.5;
     }
@@ -738,14 +727,14 @@ export class Enemy {
         const pdy = player.y - this.y;
         const pd = Math.hypot(pdx, pdy);
         if (pd > 0) {
-          this.x += (pdx / pd) * this.speed * 0.5;
-          this.y += (pdy / pd) * this.speed * 0.5;
+          this.x += (pdx / pd) * this.speed * 0.5 * dt * 60;
+          this.y += (pdy / pd) * this.speed * 0.5 * dt * 60;
         }
       }
     }
 
     const finalD = Math.hypot(player.x - this.x, player.y - this.y);
-    if (finalD < this.size * 0.5 + player.size * 0.3 && this.contactCd <= 0) {
+    if (finalD < this.size * 0.5 + player.size * 0.5 && this.contactCd <= 0) {
       if (!(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         player.takeDamage(this.damage * 0.3);
         if (this.type === 'negative') {
@@ -792,7 +781,7 @@ export class Enemy {
   }
 
   draw() {
-    if (this.dead) return;
+    if (this.dead && this.dissolveTimer <= 0) return;
     ctx.save();
     ctx.translate(this.x, this.y);
 

@@ -1,14 +1,14 @@
 import { ctx, W, H } from './canvas.js';
-import { rand, randInt, clamp, rng, effectiveValue } from './utils.js';
+import { rand, clamp, rng, effectiveValue } from './utils.js';
 import { Particle, FloatingText, MathSymbol } from './effects.js';
-import { Player } from './player.js';
+import { KatanaPlayer } from './katana-player.js';
 import { Clone, LedgerFragmentPickup } from './powerups.js';
-import { initAudio, playDash, initMusic, startMusic, stopMusic, updateMusic, playHeartbeat } from './audio.js';
+import { initAudio, initMusic, startMusic, stopMusic, updateMusic, playHeartbeat, suspendAudio, resumeAudio } from './audio.js';
 import { state } from './state.js';
 import { startWave, endWave, spawnEnemy } from './wave.js';
-import { updateHUD, showChoiceScreen, hideChoiceScreen, showSpecializationChoiceScreen, hideSpecializationChoiceScreen, showEpilogue, renderCodex, renderAchievements, renderCharacterSelect } from './ui.js';
+import { updateHUD, showEpilogue, renderCodex, renderAchievements, renderCharacterSelect } from './ui.js';
 import { initHazards, updateHazards, drawHazards } from './hazards.js';
-import { REST_FLAVOR, LEDGER_FRAGMENTS } from '../data/lore.js';
+import { REST_FLAVOR } from '../data/lore.js';
 import { Camera } from './camera.js';
 import { DEFAULT_KEYS, KEY_LABELS } from '../data/keys.js';
 
@@ -69,16 +69,19 @@ const ACHIEVEMENTS = [
   { id: 'combo50',     name: 'Masterstroke',    desc: 'Reach a 50 combo streak',                   check: () => state.comboMilestones.has(50) },
   { id: 'frag10',      name: 'Collector',       desc: 'Collect 10 Ledger Fragments',               check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 10; } catch(e) { return false; } } },
   { id: 'fragAll',     name: 'Archivist',       desc: 'Collect all 20 Ledger Fragments',           check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 20; } catch(e) { return false; } } },
-  { id: 'relic3',      name: 'Relic Hoarder',   desc: 'Hold 3 relics at once',                     check: () => state.player && state.player.relics.length >= 3 },
   { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)',                 check: () => state.selectedChar === 'h' && state.wave >= 10 },
   { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)',            check: () => state.selectedChar === 'i' && state.wave >= 10 },
   { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)',       check: () => state.selectedChar === '-1' && state.wave >= 10 },
-  { id: 'parry10',     name: 'Parry Master',    desc: 'Successfully parry 10 times',               check: () => state.parryCount >= 10 },
 ];
 
-function checkAchievements() {
+export function checkAchievements() {
   if (!state.unlockedAchievements) {
-    state.unlockedAchievements = JSON.parse(localStorage.getItem('nz_achievements') || '[]');
+    try {
+      const stored = JSON.parse(localStorage.getItem('nz_achievements') || '[]');
+      state.unlockedAchievements = Array.isArray(stored) ? stored : [];
+    } catch (e) {
+      state.unlockedAchievements = [];
+    }
   }
   for (const a of ACHIEVEMENTS) {
     if (!state.unlockedAchievements.includes(a.id) && a.check()) {
@@ -89,10 +92,10 @@ function checkAchievements() {
   }
 }
 
-function initGame() {
+export function initGame() {
   const modeKey = 'nzHighScore_' + (state.gameMode || 'normal');
   state.highScore = parseInt(localStorage.getItem(modeKey) || '0');
-  state.player = new Player(state.selectedChar || '0');
+  state.player = new KatanaPlayer(state.selectedChar || '0');
   state.clone = null;
   if (state.player.charCfg && state.player.charCfg.clone) {
     state.clone = new Clone(state.player);
@@ -112,7 +115,6 @@ function initGame() {
   state.combo = 0;
   state.comboTimer = 0;
   state.comboMilestones = new Set();
-  state.announcedMilestones = new Set();
   state.wave = 0;
   state.waveTimer = 0;
   state.waveState = 'idle';
@@ -121,8 +123,13 @@ function initGame() {
   state.waveSpawnCount = 0;
   state.hitstop = 0;
   state.flashAlpha = 0;
-  state.specializationChoiceActive = false;
-  state.takenChoices = new Set();
+  state.screenShake = 0;
+  state.screenShakeX = 0;
+  state.screenShakeY = 0;
+  state.cameraZoom = 0;
+  state.vignetteAlpha = 0;
+  state.perfectDodgeTimeDilation = 0;
+  state.paused = false;
   state.restCount = 0;
 
   state.fragmentsPickedUp = JSON.parse(localStorage.getItem('nz_fragments') || '[]');
@@ -135,7 +142,7 @@ function initGame() {
   initHazards();
 }
 
-function update(dt, playerDt = dt) {
+export function update(dt, playerDt = dt) {
   state.gameTime += dt;
 
   updateMusic(dt, state.wave, state.bossActive);
@@ -201,11 +208,9 @@ function update(dt, playerDt = dt) {
   if (state.waveState === 'idle') {
     startWave();
   } else if (state.waveState === 'rest') {
-    if (document.getElementById('choice-screen').classList.contains('hidden')) {
-      state.waveTimer += dt;
-      if (state.waveTimer > 2) {
-        startWave();
-      }
+    state.waveTimer += dt;
+    if (state.waveTimer > 2) {
+      startWave();
     }
   } else if (state.waveState === 'active') {
     const enemiesPerWave = 4 + state.wave * 2;
@@ -233,7 +238,7 @@ function update(dt, playerDt = dt) {
 
   state.enemies = state.enemies.filter(e => {
     const alive = e.update(dt);
-    return alive && !e.dead;
+    return alive && (!e.dead || e.dissolveTimer > 0);
   });
 
   state.particles = state.particles.filter(p => { p.update(dt); return p.alive; });
@@ -291,11 +296,11 @@ function update(dt, playerDt = dt) {
     if (p.alive && state.player && Math.hypot(p.x - state.player.x, p.y - state.player.y) < p.size + state.player.size * 0.3) {
       if (p.type === 'dmg') {
         state.player.dmgBuff = 2.0;
-        state.player.dmgBuffTimer = 5;
+        state.player.dmgBuffTimer = p.duration || 5;
         state.floatingTexts.push(new FloatingText(p.x, p.y - 20, 'DAMAGE UP!', '#333', 1.0, null, 18));
       } else if (p.type === 'speed') {
         state.player.speedBuff = 2.0;
-        state.player.speedBuffTimer = 5;
+        state.player.speedBuffTimer = p.duration || 5;
         state.floatingTexts.push(new FloatingText(p.x, p.y - 20, 'SPEED UP!', '#333', 1.0, null, 18));
       } else if (p.type === 'shield') {
         state.player.shieldHp = 30;
@@ -321,15 +326,16 @@ function update(dt, playerDt = dt) {
   }
 
   if (state.player.dashTimer > 0) {
+    const player = state.player;
+    if (!player.dashHitSet) player.dashHitSet = new Set();
     for (const enemy of state.enemies) {
-      if (Math.hypot(state.player.x - enemy.x, state.player.y - enemy.y) < state.player.size * 0.5 + enemy.size * 0.5) {
-        enemy.takeDamage(5 + effectiveValue(state.player.value) * 0.3, state.player);
+      if (enemy.dead || player.dashHitSet.has(enemy)) continue;
+      if (Math.hypot(player.x - enemy.x, player.y - enemy.y) < player.size * 0.5 + enemy.size * 0.5) {
+        player.dashHitSet.add(enemy);
+        enemy.takeDamage(5 + effectiveValue(player.value) * 0.3, player);
+        if (player.dashHitSet.size === 1) state.hitstop = 0.03;
       }
     }
-  }
-
-  if (state.player.attackDuration > 0) {
-    state.player.checkSlashHit();
   }
 
   checkAchievements();
@@ -355,9 +361,40 @@ function draw() {
   if (state.clone) state.clone.draw();
   for (const f of state.floatingTexts) f.draw();
 
+  for (let x = 0; x < W; x += 50) {
+    const edgeDist = Math.min(x, W - x) / (W * 0.5);
+    const gridAlpha = 0.02 * edgeDist;
+    ctx.strokeStyle = `rgba(0,0,0,${gridAlpha})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y < H; y += 50) {
+    const edgeDist = Math.min(y, H - y) / (H * 0.5);
+    const gridAlpha = 0.02 * edgeDist;
+    ctx.strokeStyle = `rgba(0,0,0,${gridAlpha})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(30, H - 20);
+  ctx.lineTo(W - 30, H - 20);
+  ctx.stroke();
+  for (let x = 50; x < W - 30; x += 60) {
+    ctx.beginPath(); ctx.moveTo(x, H - 16); ctx.lineTo(x, H - 24); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    ctx.font = `${8 * (state.textScale || 1)}px "Times New Roman", serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(String(Math.floor(x / 60)), x, H - 22);
+  }
+}
+
+function drawScreenUI() {
   if (state.gameRunning && state.combo > 1 && state.comboTimer > 0) {
     const comboAlpha = clamp(state.comboTimer / 2, 0, 0.6);
-    const comboPulse = Math.sin(Date.now() * 0.01) * 2;
+    const comboPulse = Math.sin(Date.now() * 0.01) * 0.5;
     const comboGlow = Math.min(state.combo / 25, 1);
     ctx.save();
     ctx.translate(W / 2, 60);
@@ -405,7 +442,7 @@ function draw() {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(flavor, W / 2, H / 2 + 80);
 
-    const restDuration = state.restDuration || 6;
+    const restDuration = state.restDuration;
     const remaining = Math.max(0, restDuration - state.waveTimer);
     const barW = 120;
     const barH = 3;
@@ -416,38 +453,10 @@ function draw() {
     ctx.fillStyle = 'rgba(0,0,0,0.12)';
     ctx.fillRect(barX, barY, barW * (remaining / restDuration), barH);
   }
-
-  for (let x = 0; x < W; x += 50) {
-    const edgeDist = Math.min(x, W - x) / (W * 0.5);
-    const gridAlpha = 0.02 * edgeDist;
-    ctx.strokeStyle = `rgba(0,0,0,${gridAlpha})`;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-  }
-  for (let y = 0; y < H; y += 50) {
-    const edgeDist = Math.min(y, H - y) / (H * 0.5);
-    const gridAlpha = 0.02 * edgeDist;
-    ctx.strokeStyle = `rgba(0,0,0,${gridAlpha})`;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-  }
-
-  ctx.strokeStyle = 'rgba(0,0,0,0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(30, H - 20);
-  ctx.lineTo(W - 30, H - 20);
-  ctx.stroke();
-  for (let x = 50; x < W - 30; x += 60) {
-    ctx.beginPath(); ctx.moveTo(x, H - 16); ctx.lineTo(x, H - 24); ctx.stroke();
-    ctx.fillStyle = 'rgba(0,0,0,0.06)';
-    ctx.font = `${8 * (state.textScale || 1)}px "Times New Roman", serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.fillText(String(Math.floor(x / 60)), x, H - 22);
-  }
 }
 
 let lastTime = 0;
+let dilationFilterSupported = true;
 
 function gameLoop(time) {
   const rawDt = Math.min((time - lastTime) / 1000, 0.05);
@@ -499,33 +508,38 @@ function gameLoop(time) {
     }
   }
 
-  if (state.gameRunning && !state.gameOver && !state.specializationChoiceActive && !state.paused) {
+  if (state.gameRunning && !state.gameOver && !state.paused) {
     update(worldDt, dt);
   }
 
   if (ctx) {
+    let dilationGrayscale = false;
+    if (state.perfectDodgeTimeDilation > 0 && dilationFilterSupported) {
+      try {
+        ctx.filter = 'grayscale(1)';
+        dilationGrayscale = typeof ctx.filter === 'string';
+        if (!dilationGrayscale) dilationFilterSupported = false;
+      } catch (e) {
+        dilationFilterSupported = false;
+      }
+    }
     draw();
     Camera.reset(ctx);
+    if (dilationGrayscale) ctx.filter = 'none';
 
-    if (state.perfectDodgeTimeDilation > 0) {
-      // Desaturation overlay
-      ctx.fillStyle = 'rgba(245, 240, 230, 0.15)';
+    if (state.flashAlpha > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${state.flashAlpha})`;
       ctx.fillRect(0, 0, W, H);
-      // Subtle radial lines from center
-      const cx = state.player ? state.player.x : W/2;
-      const cy = state.player ? state.player.y : H/2;
-      ctx.save();
-      ctx.globalAlpha = 0.04;
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(a) * W, cy + Math.sin(a) * W);
-        ctx.stroke();
-      }
-      ctx.restore();
+    }
+
+    drawScreenUI();
+
+    if (state.perfectDodgeTimeDilation > 0 && !dilationFilterSupported) {
+      // CRT fallback for environments without ctx.filter: cool tint + scanlines
+      ctx.fillStyle = 'rgba(80, 140, 255, 0.06)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+      for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 2);
     }
 
     if (state.player && state.gameRunning && !state.gameOver) {
@@ -574,8 +588,9 @@ document.addEventListener('keydown', e => {
   window.keys[key] = true;
   
   if (e.key === 'Escape' || key === 'p') {
-    if (state.gameRunning && !state.gameOver && !state.specializationChoiceActive) {
+    if (state.gameRunning && !state.gameOver) {
       state.paused = !state.paused;
+      if (state.paused) suspendAudio(); else resumeAudio();
       const ps = document.getElementById('pause-screen');
       if (ps) ps.classList.toggle('hidden', !state.paused);
       e.preventDefault();
@@ -737,7 +752,17 @@ function buildKeyBindingsUI() {
   }
 }
 
+let captureHandlers = null;
+
+function stopKeyCapture() {
+  if (!captureHandlers) return;
+  document.removeEventListener('keydown', captureHandlers);
+  document.removeEventListener('mousedown', captureHandlers);
+  captureHandlers = null;
+}
+
 function startKeyCapture(e) {
+  if (captureHandlers) return;
   const btn = e.target;
   const action = btn.dataset.action;
   const idx = parseInt(btn.dataset.idx);
@@ -752,17 +777,16 @@ function startKeyCapture(e) {
       btn.classList.remove('capturing');
       keyBindings[action][idx] = 'mouse' + (ev.button + 1);
       localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
-      document.removeEventListener('keydown', handler);
-      document.removeEventListener('mousedown', handler);
+      stopKeyCapture();
       return;
     }
     btn.textContent = key || 'mouse' + ev.button;
     btn.classList.remove('capturing');
     keyBindings[action][idx] = key;
     localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
-    document.removeEventListener('keydown', handler);
-    document.removeEventListener('mousedown', handler);
+    stopKeyCapture();
   };
+  captureHandlers = handler;
   document.addEventListener('keydown', handler);
   document.addEventListener('mousedown', handler);
 }
@@ -770,8 +794,13 @@ function startKeyCapture(e) {
 safeAddListener('show-key-bindings', 'click', () => {
   const panel = document.getElementById('key-bindings-panel');
   if (panel) {
-    panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
-    buildKeyBindingsUI();
+    if (panel.style.display === 'none') {
+      panel.style.display = 'block';
+      buildKeyBindingsUI();
+    } else {
+      stopKeyCapture();
+      panel.style.display = 'none';
+    }
   }
 });
 
@@ -826,15 +855,8 @@ safeAddListener('restart-btn', 'click', () => {
   startMusic();
 });
 
-document.addEventListener('show-choice', () => {
-  showChoiceScreen();
-});
-
-document.addEventListener('show-specialization-choice', (e) => {
-  showSpecializationChoiceScreen(e.detail.milestone);
-});
-
 safeAddListener('close-keys-btn', 'click', () => {
+  stopKeyCapture();
   const panel = document.getElementById('key-bindings-panel');
   if (panel) panel.style.display = 'none';
 });
@@ -843,8 +865,17 @@ const resumeBtn = document.getElementById('resume-btn');
 if (resumeBtn) resumeBtn.addEventListener('click', () => {
   if (state.gameRunning && !state.gameOver) {
     state.paused = false;
+    resumeAudio();
     const ps = document.getElementById('pause-screen');
     if (ps) ps.classList.add('hidden');
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    suspendAudio();
+  } else if (!state.paused) {
+    resumeAudio();
   }
 });
 
