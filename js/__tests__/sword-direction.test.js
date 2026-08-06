@@ -352,4 +352,39 @@ describe('slash draw block (clean animation)', () => {
       && Math.abs(c.args[3] - start) < 1e-9 && Math.abs(c.args[4] - spin) < 1e-9
     )).toBe(true);
   });
+
+  it('step 2 whip-back: the cut arc + blade sweep the MIRRORED direction (from slashAngle + sweep/2 down)', () => {
+    const p = makePlayer(0);
+    state.enemies = [];
+    p.comboStep = 2;
+    p.swingSword(0);
+    // the SlashTrail spawned at swing start carries the reverse flag
+    const trail = state.particles.find(pr => pr.constructor && pr.constructor.name === 'SlashTrail');
+    expect(trail).toBeTruthy();
+    expect(trail.reverse).toBe(true);
+    // park the blade mid-sweep: elapsed 0.17 → drawProgress 0.5
+    p.attackDuration = KatanaPlayer.SWING_DURATION - KatanaPlayer.WINDUP - KatanaPlayer.SWING_ACTIVE / 2;
+
+    const depthBefore = fakeCtx.depth;
+    p.draw();
+    expect(fakeCtx.depth).toBe(depthBefore);
+    expect(fakeCtx.globalAlpha).toBe(1);
+
+    const sweep = KatanaPlayer.STEP_ARC[1]; // 110°
+    const start = p.slashAngle + sweep / 2; // mirrored start: the FAR edge
+    const eased = 1 - (1 - 0.5) * (1 - 0.5); // easeOutQuad(0.5) = 0.75
+    const spin = start - sweep * eased;     // sweeps BACKWARD (whip-back)
+    expect(spin).toBeLessThan(p.slashAngle); // blade has already passed the center going down
+
+    // the cut arc runs from the mirrored start down to the eased blade angle
+    const cutArc = fakeCtx.log.findIndex(c =>
+      c.type === 'arc' && c.args[0] === 0 && c.args[1] === 0
+      && Math.abs(c.args[2] - p.slashRadius) < 1e-9
+      && Math.abs(c.args[3] - start) < 1e-9
+      && Math.abs(c.args[4] - spin) < 1e-9
+    );
+    expect(cutArc).toBeGreaterThan(-1);
+    // the blade line rotates to the mirrored EASED spin
+    expect(fakeCtx.log.some(c => c.type === 'rotate' && Math.abs(c.args[0] - spin) < 1e-9)).toBe(true);
+  });
 });

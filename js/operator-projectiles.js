@@ -278,11 +278,14 @@ export class OperatorPellet {
   }
 }
 
-// √ black hole: spawns at the aim point (320px from the player, clamped to the
-// arena by the caller). Radius 180px, life 4s, ticks 8 dmg / 0.5s to enemies
-// inside, and pulls them toward the center with the fixed displacement
-// 1200 * dt * dt * 0.5 per frame (deterministic — no rng). Draw language
-// follows BlackHoleZone (dark fill + dashed ring + Date.now pulse, draw-only).
+// √ black hole: spawns at the true aim point (window.mouseX/Y when available,
+// else 320px along the aim ray; clamped to the arena by the caller). Radius
+// 180px, life 4s, ticks 10 dmg / 0.5s to enemies inside, and ACCELERATES them
+// toward the center: per-enemy velocity accumulation at 1200 px/s² (capped at
+// 500 px/s), integrated per frame — so the pull reads as a real suction over
+// the well's life. Deterministic — no rng (the per-enemy velocity Map is pure
+// sim state). Draw language follows BlackHoleZone (dark fill + dashed ring +
+// Date.now pulse, draw-only).
 export class OperatorBlackHole {
   constructor(x, y) {
     this.x = x; this.y = y;
@@ -290,7 +293,10 @@ export class OperatorBlackHole {
     this.alive = true;
     this.life = 4.0;
     this.tickTimer = 0;
-    this.tickDmg = 8;
+    this.tickDmg = 10;
+    // Per-enemy pull velocities (px/s): enemy → { vx, vy }. Accumulated while
+    // the enemy stays inside the radius, dropped when it leaves or dies.
+    this.pullV = new Map();
     // Creation visual: ExpandingRing + a deterministic 6-particle ring (no
     // rng — fixed hexagon offsets).
     state.particles.push(new ExpandingRing(this.x, this.y, '#222'));
@@ -306,20 +312,37 @@ export class OperatorBlackHole {
     if (!this.alive) return;
     this.life -= dt;
     if (this.life <= 0) { this.alive = false; return; }
-    // Pull: fixed per-frame displacement toward the center (1200 px/s²
-    // integrated over the frame: ½·a·dt²). Deterministic.
-    const pull = 1200 * dt * dt * 0.5;
+    // Pull: velocity accumulation per enemy — accelerate toward the center at
+    // 1200 px/s², cap the speed at 500 px/s, then integrate (x += v·dt). An
+    // enemy 150px out crosses the center in ~0.6s, so the suction actually
+    // reads in play. Enemies that leave the radius (knockback, spawn drift)
+    // or die are dropped from the velocity map; dead-map cleanup happens in
+    // the same pass. Deterministic — no rng.
+    const ACCEL = 1200;   // px/s²
+    const MAXV = 500;     // px/s
     for (const e of [...state.enemies]) {
-      if (e.dead) continue;
+      if (e.dead) { this.pullV.delete(e); continue; }
       const dx = this.x - e.x;
       const dy = this.y - e.y;
       const d = Math.hypot(dx, dy);
-      if (d < this.radius + (e.size || 10) * 0.5 && d > 0.001) {
-        e.x += (dx / d) * pull;
-        e.y += (dy / d) * pull;
+      const reach = this.radius + (e.size || 10) * 0.5;
+      if (d >= reach || d <= 0.001) {
+        this.pullV.delete(e);
+        continue;
       }
+      const v = this.pullV.get(e) || { vx: 0, vy: 0 };
+      v.vx += (dx / d) * ACCEL * dt;
+      v.vy += (dy / d) * ACCEL * dt;
+      const spd = Math.hypot(v.vx, v.vy);
+      if (spd > MAXV) {
+        v.vx = (v.vx / spd) * MAXV;
+        v.vy = (v.vy / spd) * MAXV;
+      }
+      this.pullV.set(e, v);
+      e.x += v.vx * dt;
+      e.y += v.vy * dt;
     }
-    // Damage ticks: 8 dmg per 0.5s to every enemy inside. The 1e-9 epsilon
+    // Damage ticks: 10 dmg per 0.5s to every enemy inside. The 1e-9 epsilon
     // absorbs frame-quantization error (60 × 1/60 accumulates to 0.99999… in
     // floating point, which would otherwise drop the 1.0s tick).
     this.tickTimer += dt;

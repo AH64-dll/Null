@@ -163,8 +163,11 @@ export class AbsorbParticle {
 
 export class SlashTrail {
   // Animated sweep: the crescent traces its arc (center `angle`, sweep `arc`)
-  // from one edge to the other over `duration`, fading out.
-  constructor(x, y, angle, radius, arc, color, duration) {
+  // from one edge to the other over `duration`, fading out. `opts.reverse`
+  // mirrors the sweep around the arc center (used for the step-2 whip-back:
+  // the trail starts at the far edge and sweeps back down).
+  constructor(x, y, angle, radius, arc, color, duration, opts) {
+    opts = opts || {};
     this.x = x; this.y = y;
     this.angle = angle;
     this.radius = radius;
@@ -173,7 +176,8 @@ export class SlashTrail {
     this.life = duration || 0.35;
     this.maxLife = this.life;
     this.alive = true;
-    this.startAngle = angle - arc / 2;
+    this.reverse = !!opts.reverse;
+    this.startAngle = this.reverse ? angle + arc / 2 : angle - arc / 2;
   }
   update(dt) {
     this.life -= dt;
@@ -182,7 +186,9 @@ export class SlashTrail {
   draw() {
     const progress = clamp(1 - this.life / this.maxLife, 0, 1);
     const alpha = clamp(this.life / this.maxLife, 0, 1);
-    const endAngle = this.startAngle + this.arc * progress;
+    const endAngle = this.reverse
+      ? this.startAngle - this.arc * progress
+      : this.startAngle + this.arc * progress;
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.globalAlpha = alpha;

@@ -10,6 +10,7 @@ import { EnemyProjectile } from '../enemy-projectile.js';
 import { OperatorMissile, OperatorFragment, OperatorPellet, OperatorBlackHole, OperatorHomingBolt } from '../operator-projectiles.js';
 import { OPERATORS, getOperator } from '../../data/operators.js';
 import { state } from '../state.js';
+import { W, H } from '../canvas.js';
 
 vi.mock('../canvas.js', () => {
   const ctx = {
@@ -118,6 +119,43 @@ describe('data/operators.js config sanity', () => {
   });
 });
 
+describe('DPS contract (each damage stance within ±15% of the base pistol)', () => {
+  beforeEach(resetState);
+
+  it('sustained single-target ceiling per stance is 0.85..1.15 of the pistol (root excluded: AoE utility)', () => {
+    // pistol = 14 dmg / 0.18s = 77.8 dps → ratio 1.0. Sustained ceiling per
+    // stance = (dmgMult × spellsPerCast [+ divide fragment factor]) /
+    // rechargeS × 0.18.
+    for (const op of OPERATORS) {
+      if (op.id === 'root') continue; // AoE/CC utility — excluded from the contract
+      const perVolley = op.id === 'divide'
+        ? op.dmgMult * (1 + 3 * 0.4) // missile + all 3 fragments
+        : op.dmgMult * op.spellsPerCast;
+      const ratio = perVolley / op.rechargeS * 0.18;
+      expect(ratio, `${op.id} sustained DPS ratio ${ratio.toFixed(3)}`).toBeGreaterThanOrEqual(0.85);
+      expect(ratio, `${op.id} sustained DPS ratio ${ratio.toFixed(3)}`).toBeLessThanOrEqual(1.15);
+    }
+  });
+
+  it('root stays an AoE/CC utility well: tick is exactly 10 dmg per 0.5s (excluded from the single-target contract)', () => {
+    const root = getOperator('root');
+    expect(root.gunType).toBe('blackhole');
+    const hole = new OperatorBlackHole(500, 350);
+    expect(hole.tickDmg).toBe(10);
+    // utility cadence: long 6s recharge, not a single-target damage stance
+    expect(root.rechargeS).toBe(6.0);
+  });
+
+  it('divide: on-hit-with-all-fragments volley factor = dmgMult × (1 + 3·0.4) also lands 0.85..1.15', () => {
+    const op = getOperator('divide');
+    const fragFactor = op.dmgMult * (1 + 3 * 0.4); // 1.5 × 2.2 = 3.3× per full volley
+    expect(fragFactor).toBeCloseTo(3.3, 9);
+    const ratio = fragFactor / op.rechargeS * 0.18;
+    expect(ratio).toBeGreaterThanOrEqual(0.85);
+    expect(ratio).toBeLessThanOrEqual(1.15);
+  });
+});
+
 describe('stance swap (TAB)', () => {
   beforeEach(resetState);
 
@@ -199,7 +237,7 @@ describe('gun dispatch', () => {
     expect(state.projectiles).toHaveLength(0); // beam is hitscan, no projectiles
   });
 
-  it('multiply: 5 homing missiles, ±8° total spread, 0.25× dmg each', () => {
+  it('multiply: 5 homing missiles at ±8° HALF-width spread, 0.6× dmg each', () => {
     const p = makePlayer(0);
     addStance(p, 'multiply');
     const e = makeEnemy(700, 350, 100);
@@ -208,14 +246,15 @@ describe('gun dispatch', () => {
     const missiles = state.projectiles.filter(pr => pr instanceof OperatorMissile);
     expect(missiles).toHaveLength(5);
     expect(state.projectiles).toHaveLength(5);
+    // spreadDeg is a HALF-width: the outer missiles sit at exactly ±8°.
     const spreadRad = (8 * DEG);
     const angles = missiles.map(m => Math.atan2(m.vy, m.vx)).sort((a, b) => a - b);
-    expect(angles[0]).toBeCloseTo(-spreadRad / 2, 6);
-    expect(angles[1]).toBeCloseTo(-spreadRad / 4, 6);
+    expect(angles[0]).toBeCloseTo(-spreadRad, 6);
+    expect(angles[1]).toBeCloseTo(-spreadRad / 2, 6);
     expect(angles[2]).toBeCloseTo(0, 6);
-    expect(angles[3]).toBeCloseTo(spreadRad / 4, 6);
-    expect(angles[4]).toBeCloseTo(spreadRad / 2, 6);
-    expect(missiles[2].dmg).toBeCloseTo(0.25 * KatanaPlayer.PISTOL_DMG, 9);
+    expect(angles[3]).toBeCloseTo(spreadRad / 2, 6);
+    expect(angles[4]).toBeCloseTo(spreadRad, 6);
+    expect(missiles[2].dmg).toBeCloseTo(0.6 * KatanaPlayer.PISTOL_DMG, 9);
     expect(missiles[2].homing).toBe(true);
     expect(missiles[2].split).toBe(false);
     expect(missiles[2].life).toBeCloseTo(1.5, 9);
@@ -240,36 +279,40 @@ describe('gun dispatch', () => {
     // and it keeps homing until it lands the hit
     for (let i = 0; i < 60 && missile.alive; i++) missile.update(1 / 60);
     expect(missile.alive).toBe(false);
-    expect(e.hp).toBeCloseTo(100 - 0.25 * KatanaPlayer.PISTOL_DMG, 6);
+    expect(e.hp).toBeCloseTo(100 - 0.6 * KatanaPlayer.PISTOL_DMG, 6);
   });
 
-  it('subtract: 5 pellets ±5.7° total cone, heals capped at 3 per volley', () => {
+  it('subtract: 5 pellets at ±5.7° HALF-width cone, heals capped at 3 per volley', () => {
     const p = makePlayer(0);
     p.hp = p.maxHp - 5;
     addStance(p, 'subtract');
-    const e = makeEnemy(600, 350, 100);
+    const e = makeEnemy(560, 350, 100); // close range: all 5 pellets connect
     state.enemies = [e];
     p.shootPistol(0);
     expect(p.subtractDrainThisVolley).toBe(0); // fresh volley → fresh cap
     const pellets = state.projectiles.filter(pr => pr instanceof OperatorPellet);
     expect(pellets).toHaveLength(5);
+    // spreadDeg is a HALF-width: the outer pellets sit at exactly ±5.7°.
     const spreadRad = (5.7 * DEG);
     const angles = pellets.map(m => Math.atan2(m.vy, m.vx)).sort((a, b) => a - b);
-    expect(angles[0]).toBeCloseTo(-spreadRad / 2, 6);
-    expect(angles[4]).toBeCloseTo(spreadRad / 2, 6);
+    expect(angles[0]).toBeCloseTo(-spreadRad, 6);
+    expect(angles[1]).toBeCloseTo(-spreadRad / 2, 6);
+    expect(angles[2]).toBeCloseTo(0, 6);
+    expect(angles[3]).toBeCloseTo(spreadRad / 2, 6);
+    expect(angles[4]).toBeCloseTo(spreadRad, 6);
     for (const pellet of pellets) {
       for (let i = 0; i < 30; i++) {
         if (!pellet.alive) break;
         pellet.update(1 / 60);
       }
     }
-    // all 5 land: 5 × 0.35 × 14 = 24.5 dmg; 3 HP healed (cap)
-    expect(e.hp).toBeCloseTo(100 - 0.35 * KatanaPlayer.PISTOL_DMG * 5, 6);
+    // all 5 land: 5 × 0.6 × 14 = 42 dmg; 3 HP healed (cap)
+    expect(e.hp).toBeCloseTo(100 - 0.6 * KatanaPlayer.PISTOL_DMG * 5, 6);
     expect(p.hp).toBe(p.maxHp - 2);
     expect(p.subtractDrainThisVolley).toBe(3);
   });
 
-  it('root: OperatorBlackHole spawns 320px at the aim (clamped), ticks 8 dmg/0.5s, pulls enemies', () => {
+  it('root: black hole spawns at the true aim point (clamped), ticks 10 dmg/0.5s, ACCELERATES enemies in', () => {
     const p = makePlayer(0);
     addStance(p, 'root');
     const e = makeEnemy(800, 350, 100);
@@ -278,24 +321,48 @@ describe('gun dispatch', () => {
     const holes = state.projectiles.filter(pr => pr instanceof OperatorBlackHole);
     expect(holes).toHaveLength(1);
     const hole = holes[0];
+    // no window.mouseX/Y → the 320px-along-aim fallback
     expect(hole.x).toBeCloseTo(500 + 320, 6);
     expect(hole.y).toBeCloseTo(350, 6);
     expect(hole.radius).toBe(180);
-    // clamp: aim right from near the right wall
-    p.x = 940;
+    // true aim point: window.mouseX/Y wins when both are numbers
+    window.mouseX = 730;
+    window.mouseY = 290;
+    state.projectiles = [];
+    p.pistolCooldown = 0;
+    p.shootPistol(0);
+    let atAim = state.projectiles.find(pr => pr instanceof OperatorBlackHole);
+    expect(atAim.x).toBe(730);
+    expect(atAim.y).toBe(290);
+    // clamp: aim outside the arena → 40..W-40 / 40..H-40
+    window.mouseX = 10;
+    window.mouseY = 10;
     state.projectiles = [];
     p.pistolCooldown = 0;
     p.shootPistol(0);
     const clamped = state.projectiles.find(pr => pr instanceof OperatorBlackHole);
-    expect(clamped.x).toBe(960); // W - 40
+    expect(clamped.x).toBe(40);
+    expect(clamped.y).toBe(40);
+    window.mouseX = 10;
+    window.mouseY = 690;
     state.projectiles = [];
     p.pistolCooldown = 0;
-    // pull + ticks over 1s of updates
-    state.projectiles.push(hole);
-    for (let i = 0; i < 60; i++) hole.update(1 / 60);
-    expect(e.x).toBeCloseTo(810, 6); // pulled 10px toward the center (1200·dt²/2 per frame)
-    expect(e.y).toBeCloseTo(350, 6);
-    expect(e.hp).toBe(100 - 16); // 2 ticks × 8 dmg
+    p.shootPistol(0);
+    const clampedLow = state.projectiles.find(pr => pr instanceof OperatorBlackHole);
+    expect(clampedLow.x).toBe(40);
+    expect(clampedLow.y).toBe(H - 40);
+    // pull + ticks: an enemy 150px out must CROSS most of the gap in ~1s
+    // (velocity accumulation at 1200 px/s² → 500 px/s cap), and take 2 ticks.
+    state.projectiles = [];
+    p.pistolCooldown = 0;
+    const hole2 = new OperatorBlackHole(500, 350);
+    const far = makeEnemy(650, 350, 100);
+    state.enemies = [far];
+    for (let i = 0; i < 60; i++) hole2.update(1 / 60);
+    expect(650 - far.x).toBeGreaterThanOrEqual(100); // moved ≥ 100px toward the center
+    expect(far.x).toBeLessThanOrEqual(550);
+    expect(far.y).toBeCloseTo(350, 6);
+    expect(far.hp).toBe(100 - 20); // 2 ticks × 10 dmg
   });
 
   it('divide: missile explodes on first hit and spawns 3 fragments at 0.4× dmg', () => {
@@ -310,11 +377,11 @@ describe('gun dispatch', () => {
     expect(missile.split).toBe(true);
     for (let i = 0; i < 90 && missile.alive; i++) missile.update(1 / 60);
     expect(missile.alive).toBe(false);
-    expect(e.hp).toBeCloseTo(100 - KatanaPlayer.PISTOL_DMG, 6); // 14 dmg direct hit
+    expect(e.hp).toBeCloseTo(100 - 1.5 * KatanaPlayer.PISTOL_DMG, 6); // 21 dmg direct hit (dmgMult 1.5)
     const fragments = state.projectiles.filter(pr => pr instanceof OperatorFragment);
     expect(fragments).toHaveLength(3);
     for (const f of fragments) {
-      expect(f.dmg).toBeCloseTo(KatanaPlayer.PISTOL_DMG * 0.4, 9);
+      expect(f.dmg).toBeCloseTo(1.5 * KatanaPlayer.PISTOL_DMG * 0.4, 9);
     }
     expect(state.particles.some(pr => pr.constructor && pr.constructor.name === 'ExpandingRing')).toBe(true);
   });
@@ -328,12 +395,12 @@ describe('gun dispatch', () => {
     p.shootPistol(0);
     const bolt = state.projectiles.find(pr => pr instanceof OperatorHomingBolt);
     expect(bolt).toBeTruthy();
-    expect(bolt.dmg).toBeCloseTo(KatanaPlayer.PISTOL_DMG, 9);
+    expect(bolt.dmg).toBeCloseTo(2.5 * KatanaPlayer.PISTOL_DMG, 9); // dmgMult 2.5
     for (let i = 0; i < 10; i++) bolt.update(1 / 60); // past 0.15s acquire
     expect(bolt.target).toBe(near);
     for (let i = 0; i < 90 && bolt.alive; i++) bolt.update(1 / 60);
     expect(bolt.alive).toBe(false);
-    expect(near.hp).toBeCloseTo(100 - KatanaPlayer.PISTOL_DMG, 6);
+    expect(near.hp).toBeCloseTo(100 - 2.5 * KatanaPlayer.PISTOL_DMG, 6);
     expect(far.hp).toBe(100);
   });
 });
@@ -350,6 +417,23 @@ describe('sword arcs per stance', () => {
     swingAndResolve(p, 0);
     expect(inArc.hp).toBe(100 - KatanaPlayer.STEP_DMG[0]); // inside ±30°
     expect(outArc.hp).toBe(100); // outside ±30° (60° arc)
+  });
+
+  it('the swing arc is SNAPSHOTTED at swing start: a mid-swing stance swap cannot retroactively widen the hit wedge', () => {
+    const p = makePlayer(0);
+    addStance(p, 'multiply'); // 60° step-1 arc
+    const inArc = makeEnemy(500 + 120 * Math.cos(30 * DEG), 350 + 120 * Math.sin(30 * DEG), 100);
+    const outArc = makeEnemy(500 + 120 * Math.cos(45 * DEG), 350 + 120 * Math.sin(45 * DEG), 100);
+    state.enemies = [inArc, outArc];
+    p.swingSword(0); // snapshots the multiply 60° arc
+    expect(p.swingArc).toBeCloseTo(60 * DEG, 9);
+    // mid-swing stance swap to + (110° arc): hit resolution must STILL use
+    // the snapshotted multiply arc — the 45° enemy must keep missing.
+    p.activeOpIndex = 0; // swap to add mid-swing (bypasses swap cd, same effect)
+    p.update(0.1);
+    p.update(0.5);
+    expect(inArc.hp).toBe(100 - KatanaPlayer.STEP_DMG[0]); // 30° inside the 60° arc
+    expect(outArc.hp).toBe(100); // 45° STILL outside — add's 110° arc must not apply
   });
 
   it('default + stance keeps the 110° step-1 arc: 45° off still hits', () => {
@@ -393,7 +477,7 @@ describe('sword deflect (all stances, SWING_ACTIVE)', () => {
     return pr;
   }
 
-  it('step 1 destroys 1 EnemyProjectile within SLASH_RADIUS, then the budget is spent', () => {
+  it('step 1 destroys 1 EnemyProjectile within SLASH_RADIUS, then the budget is spent (destroy-only, no reflect)', () => {
     const p = makePlayer(0);
     const a = projAt(600, 350);
     const b = projAt(610, 340);
@@ -402,9 +486,10 @@ describe('sword deflect (all stances, SWING_ACTIVE)', () => {
     expect(a.alive).toBe(false);
     expect(b.alive).toBe(true); // step-1 budget is 1
     expect(p.deflectedCount).toBe(1);
+    expect(state.projectiles.filter(pr => pr instanceof OperatorHomingBolt)).toHaveLength(0);
   });
 
-  it('step 2 also destroys exactly 1 per swing', () => {
+  it('step 2 also destroys exactly 1 per swing (destroy-only, no reflect)', () => {
     const p = makePlayer(0);
     const a = projAt(600, 350);
     const b = projAt(610, 340);
@@ -414,17 +499,27 @@ describe('sword deflect (all stances, SWING_ACTIVE)', () => {
     expect(a.alive).toBe(false);
     expect(b.alive).toBe(true);
     expect(p.deflectedCount).toBe(1);
+    expect(state.projectiles.filter(pr => pr instanceof OperatorHomingBolt)).toHaveLength(0);
   });
 
-  it('step 3 destroys up to 3 per swing', () => {
+  it('step 3 REFLECTS up to 3 per swing: destroyed + player-owned 0.6s homing bolts', () => {
     const p = makePlayer(0);
+    const enemy = makeEnemy(620, 350, 100);
+    state.enemies = [enemy];
     const ps = [projAt(600, 350), projAt(610, 340), projAt(590, 360), projAt(605, 355)];
     p.comboStep = 3;
     p.swingSword(0);
     p.update(0.1);
     expect(ps.filter(pr => !pr.alive)).toHaveLength(3);
-    expect(ps.filter(pr => pr.alive)).toHaveLength(1);
+    expect(ps.filter(pr => pr.alive)).toHaveLength(1); // 4th is untouched (budget 3)
     expect(p.deflectedCount).toBe(3);
+    const bolts = state.projectiles.filter(pr => pr instanceof OperatorHomingBolt);
+    expect(bolts).toHaveLength(3);
+    for (const bolt of bolts) {
+      expect(bolt.life).toBeCloseTo(0.6, 9); // 0.6s ownership timer
+      expect(bolt.dmg).toBeCloseTo(5, 9); // projectile base value
+      expect(Math.atan2(bolt.vy, bolt.vx)).toBeCloseTo(Math.atan2(enemy.y - bolt.y, enemy.x - bolt.x), 9); // aimed at the nearest enemy
+    }
   });
 
   it('no deflection outside the active frames (windup or swing over)', () => {
@@ -443,7 +538,7 @@ describe('sword deflect (all stances, SWING_ACTIVE)', () => {
 describe('equals stance parry', () => {
   beforeEach(resetState);
 
-  it('reflects EnemyProjectiles within 120px during the first 0.18s of a swing', () => {
+  it('reflects EnemyProjectiles within 120px during the first 0.18s of a swing — from the PRESS (windup too)', () => {
     const p = makePlayer(0);
     addStance(p, 'equals');
     const enemy = makeEnemy(620, 350, 100);
@@ -452,7 +547,10 @@ describe('equals stance parry', () => {
     const b = new EnemyProjectile(700, 350, Math.PI, 10); // 200px — outside
     state.projectiles.push(a, b);
     p.swingSword(0);
-    p.update(0.1); // elapsed 0.10 < PARRY_WINDOW 0.18
+    // during the windup (elapsed 0.05 < WINDUP 0.08): the parry window starts
+    // at the press itself, so the projectile is reflected even though the
+    // generic deflect is not active yet.
+    p.update(0.05);
     expect(a.alive).toBe(false);
     expect(b.alive).toBe(true); // outside the 120px radius
     const bolts = state.projectiles.filter(pr => pr instanceof OperatorHomingBolt);

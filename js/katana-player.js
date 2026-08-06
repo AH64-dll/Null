@@ -182,6 +182,7 @@ export class KatanaPlayer {
     this.slashAngle = 0;
     this.slashRadius = KatanaPlayer.SLASH_RADIUS;
     this.slashActive = false;
+    this.swingArc = 0; // arc snapshot taken at swing start (OPERATORS)
     this.dashing = false;
     this.dashDir = { x: 0, y: 0 };
     this.nearEnemyDuringDash = null;
@@ -335,23 +336,31 @@ export class KatanaPlayer {
   }
 
   // Sword deflect + = stance parry, called every frame while a swing is in
-  // its active frames (see update()). Deterministic: scans state.projectiles
-  // in order, destroys up to the step budget, plays playBlock() per destroy.
-  // The = Equalizer parry (first PARRY_WINDOW of the swing, internal cd) runs
-  // FIRST: it destroys every EnemyProjectile within PARRY_RADIUS and spawns a
-  // player-owned OperatorHomingBolt (damage = value × 0.5) aimed at the
-  // nearest enemy. Deflect then destroys the rest (never reflecting) up to
-  // the per-swing budget: steps 1-2 → 1, step 3 → 3.
+  // flight (see update()). Deterministic: scans state.projectiles in order,
+  // resolves up to the step budget, plays playBlock() per resolve.
+  // The = Equalizer parry runs from the PRESS ITSELF (during the windup too)
+  // for the first PARRY_WINDOW (0.18s) of the swing, gated by the 0.9s
+  // internal cd and by the swing not having resolved yet: it destroys every
+  // EnemyProjectile within PARRY_RADIUS and spawns a player-owned
+  // OperatorHomingBolt (damage = value × 0.5, aimed at the nearest enemy).
+  // The generic deflect (ALL stances) runs during the SWING_ACTIVE frames
+  // only, within SLASH_RADIUS: steps 1-2 destroy up to 1 per swing; STEP 3
+  // REFLECTS — each destroyed projectile spawns a player-owned
+  // OperatorHomingBolt at its position (damage = projectile base value, life
+  // 0.6s) aimed at the nearest enemy (the Katana-Zero "send it back" moment).
+  // Deflects and reflects share the step-3 budget of 3.
   _deflectProjectiles() {
     const elapsed = this.swingDuration - this.attackDuration;
     const inActive = elapsed >= KatanaPlayer.WINDUP &&
       elapsed < KatanaPlayer.WINDUP + KatanaPlayer.SWING_ACTIVE;
-    if (!inActive) return;
 
     const op = this.activeOperator();
 
-    // = Equalizer parry window: first 180ms of the swing, 0.9s internal cd.
-    if (op.id === 'equals' && this.parryCd <= 0 && elapsed < KatanaPlayer.PARRY_WINDOW) {
+    // = Equalizer parry window: from the press (elapsed 0) through
+    // PARRY_WINDOW, while the swing is unresolved — the full 180ms is real
+    // (during the windup too), not clipped to the active frames.
+    if (op.id === 'equals' && this.parryCd <= 0 && !this.swingHitDone &&
+        elapsed < KatanaPlayer.PARRY_WINDOW) {
       let reflectedAny = false;
       for (const proj of [...state.projectiles]) {
         if (!(proj instanceof EnemyProjectile) || !proj.alive) continue;
@@ -360,12 +369,12 @@ export class KatanaPlayer {
         reflectedAny = true;
         this._spawnDeflectSpark(proj.x, proj.y);
         const target = opNearestEnemy(proj.x, proj.y);
-        if (target) {
-          const ang = Math.atan2(target.y - proj.y, target.x - proj.x);
-          state.projectiles.push(new OperatorHomingBolt(
-            proj.x, proj.y, ang, proj.value * KatanaPlayer.PARRY_REFLECT_MULT
-          ));
-        }
+        const ang = target
+          ? Math.atan2(target.y - proj.y, target.x - proj.x)
+          : Math.atan2(-proj.vy, -proj.vx); // no enemy: send it back the way it came
+        state.projectiles.push(new OperatorHomingBolt(
+          proj.x, proj.y, ang, proj.value * KatanaPlayer.PARRY_REFLECT_MULT
+        ));
       }
       if (reflectedAny) {
         this.parryCd = KatanaPlayer.PARRY_CD;
@@ -373,7 +382,11 @@ export class KatanaPlayer {
       }
     }
 
-    // Generic deflect (ALL stances): destroy-only, budget by combo step.
+    // Generic deflect (ALL stances): SWING_ACTIVE frames only. Steps 1-2:
+    // destroy-only, budget 1. Step 3: reflect — destroy + spawn a
+    // player-owned homing bolt at the projectile's position, base damage,
+    // 0.6s life. Both count toward the same step-3 budget of 3.
+    if (!inActive) return;
     const budget = this.currentStep === 3 ? 3 : 1;
     if (this.deflectedCount >= budget) return;
     for (const proj of [...state.projectiles]) {
@@ -383,6 +396,15 @@ export class KatanaPlayer {
       proj.alive = false;
       this.deflectedCount++;
       this._spawnDeflectSpark(proj.x, proj.y);
+      if (this.currentStep === 3) {
+        const target = opNearestEnemy(proj.x, proj.y);
+        const ang = target
+          ? Math.atan2(target.y - proj.y, target.x - proj.x)
+          : Math.atan2(-proj.vy, -proj.vx);
+        state.projectiles.push(new OperatorHomingBolt(
+          proj.x, proj.y, ang, proj.value, { life: 0.6 }
+        ));
+      }
       if (typeof playBlock === 'function') playBlock();
     }
   }
@@ -898,11 +920,13 @@ export class KatanaPlayer {
     // missiles (multiply: 5 homing) / missile (divide: 1 straight, splits).
     if (op.gunType === 'missiles' || op.gunType === 'missile') {
       const n = op.spellsPerCast;
+      // spreadDeg is a HALF-WIDTH (design: ±8° / ±5.7°): the outer projectiles
+      // sit at exactly ±spreadRad, the rest fan evenly between them.
       const spreadRad = (op.spreadDeg * Math.PI) / 180;
       for (let i = 0; i < n; i++) {
-        // deterministic formation: (i − (n−1)/2) · spread/(n−1) → the volley
-        // spans exactly ±spread/2 around the aim.
-        const off = n > 1 ? (i - (n - 1) / 2) * (spreadRad / (n - 1)) : 0;
+        // deterministic formation: (i − (n−1)/2) / ((n−1)/2) · spreadRad → the
+        // volley spans exactly ±spreadRad around the aim.
+        const off = n > 1 ? (i - (n - 1) / 2) / Math.max(1, (n - 1) / 2) * spreadRad : 0;
         state.projectiles.push(new OperatorMissile(muzzleX, muzzleY, angle + off, baseDmg, {
           homing: op.gunType === 'missiles', // multiply acquires + steers
           split: op.gunType === 'missile',   // divide explodes into 3 fragments
@@ -915,23 +939,36 @@ export class KatanaPlayer {
       return true;
     }
 
-    // pellets (subtract: 5 lifedrain pellets, ±5.7° total cone).
+    // pellets (subtract: 5 lifedrain pellets, ±5.7° half-width cone).
     if (op.gunType === 'pellets') {
       this.subtractDrainThisVolley = 0; // fresh volley → fresh 3-heal cap
       const n = op.spellsPerCast;
       const spreadRad = (op.spreadDeg * Math.PI) / 180;
       for (let i = 0; i < n; i++) {
-        const off = n > 1 ? (i - (n - 1) / 2) * (spreadRad / (n - 1)) : 0;
+        // Same half-width formation as the missiles: outer pellets at exactly
+        // ±spreadRad, the rest fan evenly between them.
+        const off = n > 1 ? (i - (n - 1) / 2) / Math.max(1, (n - 1) / 2) * spreadRad : 0;
         state.projectiles.push(new OperatorPellet(muzzleX, muzzleY, angle + off, baseDmg, { volley }));
       }
       return true;
     }
 
-    // blackhole (root): gravity well AT the aim point, 320px out, arena-clamped.
+    // blackhole (root): gravity well at the TRUE aim point — (window.mouseX,
+    // window.mouseY) when both are numbers, else the 320px-along-the-aim-ray
+    // fallback (tests / non-mouse inputs). Always arena-clamped to 40..W-40 /
+    // 40..H-40 so the well never spawns half-off-screen.
     if (op.gunType === 'blackhole') {
-      const bhDist = 320;
-      const bx = clamp(this.x + Math.cos(angle) * bhDist, 40, W - 40);
-      const by = clamp(this.y + Math.sin(angle) * bhDist, 40, H - 40);
+      let bx, by;
+      if (typeof window.mouseX === 'number' && typeof window.mouseY === 'number') {
+        bx = window.mouseX;
+        by = window.mouseY;
+      } else {
+        const bhDist = 320;
+        bx = this.x + Math.cos(angle) * bhDist;
+        by = this.y + Math.sin(angle) * bhDist;
+      }
+      bx = clamp(bx, 40, W - 40);
+      by = clamp(by, 40, H - 40);
       state.projectiles.push(new OperatorBlackHole(bx, by));
       return true;
     }
@@ -998,6 +1035,12 @@ export class KatanaPlayer {
     // OPERATORS: fresh deflect budget per swing (steps 1-2: 1, step 3: 3).
     this.deflectedCount = 0;
 
+    // OPERATORS (2026-08-06 review): SNAPSHOT the swing arc at swing start —
+    // draw() and _applySwingHit read this.swingArc, so TAB-ing to another
+    // stance mid-swing cannot retroactively change the drawn arc or the hit
+    // wedge. (Fallback to _stepArcRad for pre-snapshot state in old saves.)
+    this.swingArc = this._stepArcRad(step);
+
     if (typeof playSlash === 'function') playSlash();
     else playHitConfirm(1);
 
@@ -1005,10 +1048,13 @@ export class KatanaPlayer {
     // 0.3s life — the only trail particle; the draw() cut arc + blade line
     // are drawn on top of it). The arc comes from the ACTIVE OPERATOR stance
     // (default + = 110°/110°/230°; the step-3 widening is +120° capped 230°).
+    // Step 2 sweeps the OPPOSITE rotational direction (whip-back): the trail
+    // mirrors around the aim axis via the SlashTrail `reverse` option.
     state.particles.push(new SlashTrail(
       this.x, this.y, center, this.slashRadius,
       this._stepArcRad(step),
-      step === 3 ? '#ffd700' : '#00e5ff', 0.3
+      step === 3 ? '#ffd700' : '#00e5ff', 0.3,
+      { reverse: step === 2 }
     ));
     return true;
   }
@@ -1045,9 +1091,11 @@ export class KatanaPlayer {
       return false;
     }
     // π Circumference: while the buff is up, every step sweeps the full 360°.
-    // Otherwise the arc comes from the ACTIVE OPERATOR stance (default + =
-    // 110°/110°/230° — byte-identical to the old STEP_ARC table).
-    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : this._stepArcRad(step);
+    // Otherwise the arc comes from the SNAPSHOT taken at swing start
+    // (this.swingArc — set by _doSwing; fallback for pre-snapshot state). A
+    // mid-swing TAB swap cannot retroactively change the hit wedge. Default +
+    // = 110°/110°/230° — byte-identical to the old STEP_ARC table.
+    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : (this.swingArc || this._stepArcRad(step));
     const center = this.slashAngle;
     const baseDmg = KatanaPlayer.STEP_DMG[step - 1] + effectiveValue(this.value) * 0.2;
     const op = this.activeOperator();
@@ -1794,11 +1842,19 @@ export class KatanaPlayer {
       // timing in update()/_applySwingHit still uses the raw elapsed time.
       const eased = 1 - (1 - drawProgress) * (1 - drawProgress);
       const step = this.currentStep || 1;
-      // OPERATORS: the drawn sweep follows the ACTIVE stance's arc table
-      // (default + reproduces STEP_ARC exactly).
-      const sweep = this._stepArcRad(step);
-      const start = this.slashAngle - sweep / 2;
-      const spin = start + sweep * eased;
+      // OPERATORS: the drawn sweep follows the arc SNAPSHOTTED at swing start
+      // (this.swingArc — a mid-swing stance swap cannot retroactively change
+      // it; falls back to the active stance's table for pre-snapshot state).
+      const sweep = this.swingArc || this._stepArcRad(step);
+      // 2026-08-06 whip-back: step 2 sweeps the OPPOSITE rotational direction
+      // around the same aim axis (start at the far edge, spin back down);
+      // steps 1 and 3 sweep forward (start at the near edge, spin up).
+      const start = step === 2
+        ? this.slashAngle + sweep / 2
+        : this.slashAngle - sweep / 2;
+      const spin = step === 2
+        ? start - sweep * eased
+        : start + sweep * eased;
       const isFinisher = step === 3;
 
       // Thin crisp cut arc: the swept portion of the swing (start → blade),
@@ -1820,12 +1876,17 @@ export class KatanaPlayer {
       // 137.5° off the hit center. COSMETIC ONLY: this overlay is drawn on
       // top and never used for hit detection. phiStart re-derives from the
       // current STEP_ARC sweep (110°/110°/230° → half 55°/55°/115°), so the
-      // echo stays aligned with the new arcs. Draw-balanced, no rng.
+      // echo stays aligned with the new arcs; step 2 mirrors it like the
+      // blade (whip-back). Draw-balanced, no rng.
       if (state.selectedChar === 'phi') {
         ctx.save();
-        const phiStart = this.slashAngle + KatanaPlayer.GOLDEN_ANGLE - sweep / 2;
+        const phiStart = step === 2
+          ? this.slashAngle + KatanaPlayer.GOLDEN_ANGLE + sweep / 2
+          : this.slashAngle + KatanaPlayer.GOLDEN_ANGLE - sweep / 2;
         ctx.beginPath();
-        ctx.arc(0, 0, this.slashRadius, phiStart, phiStart + sweep * drawProgress);
+        ctx.arc(0, 0, this.slashRadius, phiStart, step === 2
+          ? phiStart - sweep * drawProgress
+          : phiStart + sweep * drawProgress);
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(212,160,23,0.55)';
         ctx.shadowColor = '#d4a017';

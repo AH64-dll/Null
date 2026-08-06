@@ -1406,13 +1406,31 @@ function isCharacterUnlocked(id) {
 //             (base = PISTOL_DMG + 0.3 * effectiveValue; tier ×1/×2/×4 on top)
 //   rechargeS: per-shot cooldown (chaos-cooldown wrapped for the NaN char)
 //   swordArcDeg: step-1/2 arc; step 3 = min(swordArcDeg + 120, 230)
+//
+// ── DPS CONTRACT (2026-08-06 review renormalization) ──
+// Sustained single-target DPS of every damage stance must land within ±15% of
+// the base pistol (14 dmg / 0.18s = 77.8 dps, ratio 1.0). The contract is
+// measured as the sustained VOLLEY CEILING, normalized to one pistol shot
+// (0.18s):
+//     ratio = dmgMult * spellsPerCast / rechargeS * 0.18
+// (divide adds its fragment factor: dmgMult * (1 + 3*0.4); root is EXCLUDED —
+// it is AoE/CC utility, not a single-target damage stance).
+//   add     : 1.0 × 1        / 0.18 × 0.18 = 1.00  (pistol identity)
+//   multiply: 0.6 × 5        / 0.55 × 0.18 = 0.98  (homing volley)
+//   subtract: 0.6 × 5        / 0.50 × 0.18 = 1.08  (spread misses ≈ 0.9)
+//   divide  : 1.5 × (1+3·0.4)/ 0.60 × 0.18 = 0.99  (missile + fragments)
+//   equals  : 2.5 × 1        / 0.50 × 0.18 = 0.90  (homing; parry = defense)
+//   root    : EXCLUDED (AoE/CC utility well; tick 10 dmg / 0.5s per enemy)
 const OPERATORS = [
   { id: 'add',      symbol: '+', name: 'Adder',      desc: 'Precise beam, wide slash, knockback',             gunType: 'beam',      spellsPerCast: 1, spreadDeg: 0,   castDelayS: 0, rechargeS: 0.18, dmgMult: 1.0,  swordArcDeg: 110, unlockWave: 1,  weaponDesc: 'Precise beam' },
-  { id: 'multiply', symbol: '×', name: 'Multiplier', desc: 'Volley of homing missiles',                       gunType: 'missiles',   spellsPerCast: 5, spreadDeg: 8,   castDelayS: 0, rechargeS: 0.55, dmgMult: 0.25, swordArcDeg: 60,  unlockWave: 3,  weaponDesc: '5 homing missiles' },
-  { id: 'subtract', symbol: '−', name: 'Subtractor', desc: 'Lifedrain scatter shot',                          gunType: 'pellets',    spellsPerCast: 5, spreadDeg: 5.7, castDelayS: 0, rechargeS: 0.50, dmgMult: 0.35, swordArcDeg: 40,  unlockWave: 6,  weaponDesc: 'Lifedrain scatter' },
+  { id: 'multiply', symbol: '×', name: 'Multiplier', desc: 'Volley of homing missiles',                       gunType: 'missiles',   spellsPerCast: 5, spreadDeg: 8,   castDelayS: 0, rechargeS: 0.55, dmgMult: 0.6,  swordArcDeg: 60,  unlockWave: 3,  weaponDesc: '5 homing missiles' },
+  { id: 'subtract', symbol: '−', name: 'Subtractor', desc: 'Lifedrain scatter shot',                          gunType: 'pellets',    spellsPerCast: 5, spreadDeg: 5.7, castDelayS: 0, rechargeS: 0.50, dmgMult: 0.6,  swordArcDeg: 40,  unlockWave: 6,  weaponDesc: 'Lifedrain scatter' },
   { id: 'root',     symbol: '√', name: 'Radix',      desc: 'Gravity well at the aim point',                   gunType: 'blackhole',  spellsPerCast: 1, spreadDeg: 0,   castDelayS: 0, rechargeS: 6.0,  dmgMult: 1.0,  swordArcDeg: 50,  unlockWave: 9,  weaponDesc: 'Gravity well' },
-  { id: 'divide',   symbol: '÷', name: 'Divider',    desc: 'Explosive missile that splits',                   gunType: 'missile',    spellsPerCast: 1, spreadDeg: 0,   castDelayS: 0, rechargeS: 0.60, dmgMult: 1.0,  swordArcDeg: 50,  unlockWave: 12, weaponDesc: 'Explosive split' },
-  { id: 'equals',   symbol: '=', name: 'Equalizer',  desc: 'Parry window on sword, homing bolt',              gunType: 'homing',     spellsPerCast: 1, spreadDeg: 0,   castDelayS: 0, rechargeS: 0.90, dmgMult: 1.0,  swordArcDeg: 40,  unlockWave: 15, weaponDesc: 'Parry + homing bolt' },
+  // ÷ Divider: dmgMult 1.5 × the base pistol (value-scaled) — a deliberate
+  // deviation from the legacy flat-10 missile (superseded by the DPS
+  // contract above: 1.5 × (1 + 3·0.4) / 0.6 × 0.18 = 0.99).
+  { id: 'divide',   symbol: '÷', name: 'Divider',    desc: 'Explosive missile that splits',                   gunType: 'missile',    spellsPerCast: 1, spreadDeg: 0,   castDelayS: 0, rechargeS: 0.60, dmgMult: 1.5,  swordArcDeg: 50,  unlockWave: 12, weaponDesc: 'Explosive split' },
+  { id: 'equals',   symbol: '=', name: 'Equalizer',  desc: 'Parry window on sword, fast heavy homing bolt',   gunType: 'homing',     spellsPerCast: 1, spreadDeg: 0,   castDelayS: 0, rechargeS: 0.50, dmgMult: 2.5,  swordArcDeg: 40,  unlockWave: 15, weaponDesc: 'Parry + homing bolt' },
 ];
 
 function getOperator(id) {
@@ -1721,8 +1739,11 @@ class AbsorbParticle {
 
 class SlashTrail {
   // Animated sweep: the crescent traces its arc (center `angle`, sweep `arc`)
-  // from one edge to the other over `duration`, fading out.
-  constructor(x, y, angle, radius, arc, color, duration) {
+  // from one edge to the other over `duration`, fading out. `opts.reverse`
+  // mirrors the sweep around the arc center (used for the step-2 whip-back:
+  // the trail starts at the far edge and sweeps back down).
+  constructor(x, y, angle, radius, arc, color, duration, opts) {
+    opts = opts || {};
     this.x = x; this.y = y;
     this.angle = angle;
     this.radius = radius;
@@ -1731,7 +1752,8 @@ class SlashTrail {
     this.life = duration || 0.35;
     this.maxLife = this.life;
     this.alive = true;
-    this.startAngle = angle - arc / 2;
+    this.reverse = !!opts.reverse;
+    this.startAngle = this.reverse ? angle + arc / 2 : angle - arc / 2;
   }
   update(dt) {
     this.life -= dt;
@@ -1740,7 +1762,9 @@ class SlashTrail {
   draw() {
     const progress = clamp(1 - this.life / this.maxLife, 0, 1);
     const alpha = clamp(this.life / this.maxLife, 0, 1);
-    const endAngle = this.startAngle + this.arc * progress;
+    const endAngle = this.reverse
+      ? this.startAngle - this.arc * progress
+      : this.startAngle + this.arc * progress;
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.globalAlpha = alpha;
@@ -2808,11 +2832,14 @@ class OperatorPellet {
   }
 }
 
-// √ black hole: spawns at the aim point (320px from the player, clamped to the
-// arena by the caller). Radius 180px, life 4s, ticks 8 dmg / 0.5s to enemies
-// inside, and pulls them toward the center with the fixed displacement
-// 1200 * dt * dt * 0.5 per frame (deterministic — no rng). Draw language
-// follows BlackHoleZone (dark fill + dashed ring + Date.now pulse, draw-only).
+// √ black hole: spawns at the true aim point (window.mouseX/Y when available,
+// else 320px along the aim ray; clamped to the arena by the caller). Radius
+// 180px, life 4s, ticks 10 dmg / 0.5s to enemies inside, and ACCELERATES them
+// toward the center: per-enemy velocity accumulation at 1200 px/s² (capped at
+// 500 px/s), integrated per frame — so the pull reads as a real suction over
+// the well's life. Deterministic — no rng (the per-enemy velocity Map is pure
+// sim state). Draw language follows BlackHoleZone (dark fill + dashed ring +
+// Date.now pulse, draw-only).
 class OperatorBlackHole {
   constructor(x, y) {
     this.x = x; this.y = y;
@@ -2820,7 +2847,10 @@ class OperatorBlackHole {
     this.alive = true;
     this.life = 4.0;
     this.tickTimer = 0;
-    this.tickDmg = 8;
+    this.tickDmg = 10;
+    // Per-enemy pull velocities (px/s): enemy → { vx, vy }. Accumulated while
+    // the enemy stays inside the radius, dropped when it leaves or dies.
+    this.pullV = new Map();
     // Creation visual: ExpandingRing + a deterministic 6-particle ring (no
     // rng — fixed hexagon offsets).
     state.particles.push(new ExpandingRing(this.x, this.y, '#222'));
@@ -2836,20 +2866,37 @@ class OperatorBlackHole {
     if (!this.alive) return;
     this.life -= dt;
     if (this.life <= 0) { this.alive = false; return; }
-    // Pull: fixed per-frame displacement toward the center (1200 px/s²
-    // integrated over the frame: ½·a·dt²). Deterministic.
-    const pull = 1200 * dt * dt * 0.5;
+    // Pull: velocity accumulation per enemy — accelerate toward the center at
+    // 1200 px/s², cap the speed at 500 px/s, then integrate (x += v·dt). An
+    // enemy 150px out crosses the center in ~0.6s, so the suction actually
+    // reads in play. Enemies that leave the radius (knockback, spawn drift)
+    // or die are dropped from the velocity map; dead-map cleanup happens in
+    // the same pass. Deterministic — no rng.
+    const ACCEL = 1200;   // px/s²
+    const MAXV = 500;     // px/s
     for (const e of [...state.enemies]) {
-      if (e.dead) continue;
+      if (e.dead) { this.pullV.delete(e); continue; }
       const dx = this.x - e.x;
       const dy = this.y - e.y;
       const d = Math.hypot(dx, dy);
-      if (d < this.radius + (e.size || 10) * 0.5 && d > 0.001) {
-        e.x += (dx / d) * pull;
-        e.y += (dy / d) * pull;
+      const reach = this.radius + (e.size || 10) * 0.5;
+      if (d >= reach || d <= 0.001) {
+        this.pullV.delete(e);
+        continue;
       }
+      const v = this.pullV.get(e) || { vx: 0, vy: 0 };
+      v.vx += (dx / d) * ACCEL * dt;
+      v.vy += (dy / d) * ACCEL * dt;
+      const spd = Math.hypot(v.vx, v.vy);
+      if (spd > MAXV) {
+        v.vx = (v.vx / spd) * MAXV;
+        v.vy = (v.vy / spd) * MAXV;
+      }
+      this.pullV.set(e, v);
+      e.x += v.vx * dt;
+      e.y += v.vy * dt;
     }
-    // Damage ticks: 8 dmg per 0.5s to every enemy inside. The 1e-9 epsilon
+    // Damage ticks: 10 dmg per 0.5s to every enemy inside. The 1e-9 epsilon
     // absorbs frame-quantization error (60 × 1/60 accumulates to 0.99999… in
     // floating point, which would otherwise drop the 1.0s tick).
     this.tickTimer += dt;
@@ -7694,6 +7741,7 @@ class KatanaPlayer {
     this.slashAngle = 0;
     this.slashRadius = KatanaPlayer.SLASH_RADIUS;
     this.slashActive = false;
+    this.swingArc = 0; // arc snapshot taken at swing start (OPERATORS)
     this.dashing = false;
     this.dashDir = { x: 0, y: 0 };
     this.nearEnemyDuringDash = null;
@@ -7847,23 +7895,31 @@ class KatanaPlayer {
   }
 
   // Sword deflect + = stance parry, called every frame while a swing is in
-  // its active frames (see update()). Deterministic: scans state.projectiles
-  // in order, destroys up to the step budget, plays playBlock() per destroy.
-  // The = Equalizer parry (first PARRY_WINDOW of the swing, internal cd) runs
-  // FIRST: it destroys every EnemyProjectile within PARRY_RADIUS and spawns a
-  // player-owned OperatorHomingBolt (damage = value × 0.5) aimed at the
-  // nearest enemy. Deflect then destroys the rest (never reflecting) up to
-  // the per-swing budget: steps 1-2 → 1, step 3 → 3.
+  // flight (see update()). Deterministic: scans state.projectiles in order,
+  // resolves up to the step budget, plays playBlock() per resolve.
+  // The = Equalizer parry runs from the PRESS ITSELF (during the windup too)
+  // for the first PARRY_WINDOW (0.18s) of the swing, gated by the 0.9s
+  // internal cd and by the swing not having resolved yet: it destroys every
+  // EnemyProjectile within PARRY_RADIUS and spawns a player-owned
+  // OperatorHomingBolt (damage = value × 0.5, aimed at the nearest enemy).
+  // The generic deflect (ALL stances) runs during the SWING_ACTIVE frames
+  // only, within SLASH_RADIUS: steps 1-2 destroy up to 1 per swing; STEP 3
+  // REFLECTS — each destroyed projectile spawns a player-owned
+  // OperatorHomingBolt at its position (damage = projectile base value, life
+  // 0.6s) aimed at the nearest enemy (the Katana-Zero "send it back" moment).
+  // Deflects and reflects share the step-3 budget of 3.
   _deflectProjectiles() {
     const elapsed = this.swingDuration - this.attackDuration;
     const inActive = elapsed >= KatanaPlayer.WINDUP &&
       elapsed < KatanaPlayer.WINDUP + KatanaPlayer.SWING_ACTIVE;
-    if (!inActive) return;
 
     const op = this.activeOperator();
 
-    // = Equalizer parry window: first 180ms of the swing, 0.9s internal cd.
-    if (op.id === 'equals' && this.parryCd <= 0 && elapsed < KatanaPlayer.PARRY_WINDOW) {
+    // = Equalizer parry window: from the press (elapsed 0) through
+    // PARRY_WINDOW, while the swing is unresolved — the full 180ms is real
+    // (during the windup too), not clipped to the active frames.
+    if (op.id === 'equals' && this.parryCd <= 0 && !this.swingHitDone &&
+        elapsed < KatanaPlayer.PARRY_WINDOW) {
       let reflectedAny = false;
       for (const proj of [...state.projectiles]) {
         if (!(proj instanceof EnemyProjectile) || !proj.alive) continue;
@@ -7872,12 +7928,12 @@ class KatanaPlayer {
         reflectedAny = true;
         this._spawnDeflectSpark(proj.x, proj.y);
         const target = opNearestEnemy(proj.x, proj.y);
-        if (target) {
-          const ang = Math.atan2(target.y - proj.y, target.x - proj.x);
-          state.projectiles.push(new OperatorHomingBolt(
-            proj.x, proj.y, ang, proj.value * KatanaPlayer.PARRY_REFLECT_MULT
-          ));
-        }
+        const ang = target
+          ? Math.atan2(target.y - proj.y, target.x - proj.x)
+          : Math.atan2(-proj.vy, -proj.vx); // no enemy: send it back the way it came
+        state.projectiles.push(new OperatorHomingBolt(
+          proj.x, proj.y, ang, proj.value * KatanaPlayer.PARRY_REFLECT_MULT
+        ));
       }
       if (reflectedAny) {
         this.parryCd = KatanaPlayer.PARRY_CD;
@@ -7885,7 +7941,11 @@ class KatanaPlayer {
       }
     }
 
-    // Generic deflect (ALL stances): destroy-only, budget by combo step.
+    // Generic deflect (ALL stances): SWING_ACTIVE frames only. Steps 1-2:
+    // destroy-only, budget 1. Step 3: reflect — destroy + spawn a
+    // player-owned homing bolt at the projectile's position, base damage,
+    // 0.6s life. Both count toward the same step-3 budget of 3.
+    if (!inActive) return;
     const budget = this.currentStep === 3 ? 3 : 1;
     if (this.deflectedCount >= budget) return;
     for (const proj of [...state.projectiles]) {
@@ -7895,6 +7955,15 @@ class KatanaPlayer {
       proj.alive = false;
       this.deflectedCount++;
       this._spawnDeflectSpark(proj.x, proj.y);
+      if (this.currentStep === 3) {
+        const target = opNearestEnemy(proj.x, proj.y);
+        const ang = target
+          ? Math.atan2(target.y - proj.y, target.x - proj.x)
+          : Math.atan2(-proj.vy, -proj.vx);
+        state.projectiles.push(new OperatorHomingBolt(
+          proj.x, proj.y, ang, proj.value, { life: 0.6 }
+        ));
+      }
       if (typeof playBlock === 'function') playBlock();
     }
   }
@@ -8410,11 +8479,13 @@ class KatanaPlayer {
     // missiles (multiply: 5 homing) / missile (divide: 1 straight, splits).
     if (op.gunType === 'missiles' || op.gunType === 'missile') {
       const n = op.spellsPerCast;
+      // spreadDeg is a HALF-WIDTH (design: ±8° / ±5.7°): the outer projectiles
+      // sit at exactly ±spreadRad, the rest fan evenly between them.
       const spreadRad = (op.spreadDeg * Math.PI) / 180;
       for (let i = 0; i < n; i++) {
-        // deterministic formation: (i − (n−1)/2) · spread/(n−1) → the volley
-        // spans exactly ±spread/2 around the aim.
-        const off = n > 1 ? (i - (n - 1) / 2) * (spreadRad / (n - 1)) : 0;
+        // deterministic formation: (i − (n−1)/2) / ((n−1)/2) · spreadRad → the
+        // volley spans exactly ±spreadRad around the aim.
+        const off = n > 1 ? (i - (n - 1) / 2) / Math.max(1, (n - 1) / 2) * spreadRad : 0;
         state.projectiles.push(new OperatorMissile(muzzleX, muzzleY, angle + off, baseDmg, {
           homing: op.gunType === 'missiles', // multiply acquires + steers
           split: op.gunType === 'missile',   // divide explodes into 3 fragments
@@ -8427,23 +8498,36 @@ class KatanaPlayer {
       return true;
     }
 
-    // pellets (subtract: 5 lifedrain pellets, ±5.7° total cone).
+    // pellets (subtract: 5 lifedrain pellets, ±5.7° half-width cone).
     if (op.gunType === 'pellets') {
       this.subtractDrainThisVolley = 0; // fresh volley → fresh 3-heal cap
       const n = op.spellsPerCast;
       const spreadRad = (op.spreadDeg * Math.PI) / 180;
       for (let i = 0; i < n; i++) {
-        const off = n > 1 ? (i - (n - 1) / 2) * (spreadRad / (n - 1)) : 0;
+        // Same half-width formation as the missiles: outer pellets at exactly
+        // ±spreadRad, the rest fan evenly between them.
+        const off = n > 1 ? (i - (n - 1) / 2) / Math.max(1, (n - 1) / 2) * spreadRad : 0;
         state.projectiles.push(new OperatorPellet(muzzleX, muzzleY, angle + off, baseDmg, { volley }));
       }
       return true;
     }
 
-    // blackhole (root): gravity well AT the aim point, 320px out, arena-clamped.
+    // blackhole (root): gravity well at the TRUE aim point — (window.mouseX,
+    // window.mouseY) when both are numbers, else the 320px-along-the-aim-ray
+    // fallback (tests / non-mouse inputs). Always arena-clamped to 40..W-40 /
+    // 40..H-40 so the well never spawns half-off-screen.
     if (op.gunType === 'blackhole') {
-      const bhDist = 320;
-      const bx = clamp(this.x + Math.cos(angle) * bhDist, 40, W - 40);
-      const by = clamp(this.y + Math.sin(angle) * bhDist, 40, H - 40);
+      let bx, by;
+      if (typeof window.mouseX === 'number' && typeof window.mouseY === 'number') {
+        bx = window.mouseX;
+        by = window.mouseY;
+      } else {
+        const bhDist = 320;
+        bx = this.x + Math.cos(angle) * bhDist;
+        by = this.y + Math.sin(angle) * bhDist;
+      }
+      bx = clamp(bx, 40, W - 40);
+      by = clamp(by, 40, H - 40);
       state.projectiles.push(new OperatorBlackHole(bx, by));
       return true;
     }
@@ -8510,6 +8594,12 @@ class KatanaPlayer {
     // OPERATORS: fresh deflect budget per swing (steps 1-2: 1, step 3: 3).
     this.deflectedCount = 0;
 
+    // OPERATORS (2026-08-06 review): SNAPSHOT the swing arc at swing start —
+    // draw() and _applySwingHit read this.swingArc, so TAB-ing to another
+    // stance mid-swing cannot retroactively change the drawn arc or the hit
+    // wedge. (Fallback to _stepArcRad for pre-snapshot state in old saves.)
+    this.swingArc = this._stepArcRad(step);
+
     if (typeof playSlash === 'function') playSlash();
     else playHitConfirm(1);
 
@@ -8517,10 +8607,13 @@ class KatanaPlayer {
     // 0.3s life — the only trail particle; the draw() cut arc + blade line
     // are drawn on top of it). The arc comes from the ACTIVE OPERATOR stance
     // (default + = 110°/110°/230°; the step-3 widening is +120° capped 230°).
+    // Step 2 sweeps the OPPOSITE rotational direction (whip-back): the trail
+    // mirrors around the aim axis via the SlashTrail `reverse` option.
     state.particles.push(new SlashTrail(
       this.x, this.y, center, this.slashRadius,
       this._stepArcRad(step),
-      step === 3 ? '#ffd700' : '#00e5ff', 0.3
+      step === 3 ? '#ffd700' : '#00e5ff', 0.3,
+      { reverse: step === 2 }
     ));
     return true;
   }
@@ -8557,9 +8650,11 @@ class KatanaPlayer {
       return false;
     }
     // π Circumference: while the buff is up, every step sweeps the full 360°.
-    // Otherwise the arc comes from the ACTIVE OPERATOR stance (default + =
-    // 110°/110°/230° — byte-identical to the old STEP_ARC table).
-    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : this._stepArcRad(step);
+    // Otherwise the arc comes from the SNAPSHOT taken at swing start
+    // (this.swingArc — set by _doSwing; fallback for pre-snapshot state). A
+    // mid-swing TAB swap cannot retroactively change the hit wedge. Default +
+    // = 110°/110°/230° — byte-identical to the old STEP_ARC table.
+    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : (this.swingArc || this._stepArcRad(step));
     const center = this.slashAngle;
     const baseDmg = KatanaPlayer.STEP_DMG[step - 1] + effectiveValue(this.value) * 0.2;
     const op = this.activeOperator();
@@ -9306,11 +9401,19 @@ class KatanaPlayer {
       // timing in update()/_applySwingHit still uses the raw elapsed time.
       const eased = 1 - (1 - drawProgress) * (1 - drawProgress);
       const step = this.currentStep || 1;
-      // OPERATORS: the drawn sweep follows the ACTIVE stance's arc table
-      // (default + reproduces STEP_ARC exactly).
-      const sweep = this._stepArcRad(step);
-      const start = this.slashAngle - sweep / 2;
-      const spin = start + sweep * eased;
+      // OPERATORS: the drawn sweep follows the arc SNAPSHOTTED at swing start
+      // (this.swingArc — a mid-swing stance swap cannot retroactively change
+      // it; falls back to the active stance's table for pre-snapshot state).
+      const sweep = this.swingArc || this._stepArcRad(step);
+      // 2026-08-06 whip-back: step 2 sweeps the OPPOSITE rotational direction
+      // around the same aim axis (start at the far edge, spin back down);
+      // steps 1 and 3 sweep forward (start at the near edge, spin up).
+      const start = step === 2
+        ? this.slashAngle + sweep / 2
+        : this.slashAngle - sweep / 2;
+      const spin = step === 2
+        ? start - sweep * eased
+        : start + sweep * eased;
       const isFinisher = step === 3;
 
       // Thin crisp cut arc: the swept portion of the swing (start → blade),
@@ -9332,12 +9435,17 @@ class KatanaPlayer {
       // 137.5° off the hit center. COSMETIC ONLY: this overlay is drawn on
       // top and never used for hit detection. phiStart re-derives from the
       // current STEP_ARC sweep (110°/110°/230° → half 55°/55°/115°), so the
-      // echo stays aligned with the new arcs. Draw-balanced, no rng.
+      // echo stays aligned with the new arcs; step 2 mirrors it like the
+      // blade (whip-back). Draw-balanced, no rng.
       if (state.selectedChar === 'phi') {
         ctx.save();
-        const phiStart = this.slashAngle + KatanaPlayer.GOLDEN_ANGLE - sweep / 2;
+        const phiStart = step === 2
+          ? this.slashAngle + KatanaPlayer.GOLDEN_ANGLE + sweep / 2
+          : this.slashAngle + KatanaPlayer.GOLDEN_ANGLE - sweep / 2;
         ctx.beginPath();
-        ctx.arc(0, 0, this.slashRadius, phiStart, phiStart + sweep * drawProgress);
+        ctx.arc(0, 0, this.slashRadius, phiStart, step === 2
+          ? phiStart - sweep * drawProgress
+          : phiStart + sweep * drawProgress);
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(212,160,23,0.55)';
         ctx.shadowColor = '#d4a017';
