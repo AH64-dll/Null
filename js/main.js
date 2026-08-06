@@ -1488,6 +1488,10 @@ let dilationFilterSupported = true;
 let _vigGrad = null;
 const _lowHpGrads = new Map();
 
+// Last frame-crash diagnostic (2026-08-06): { msg, st, t } — shown on
+// the canvas for `t` seconds after the most recent caught frame error.
+let _frameError = null;
+
 function gameLoop(time) {
   try {
     const rawDt = Math.min((time - lastTime) / 1000, 0.05);
@@ -1555,6 +1559,20 @@ function gameLoop(time) {
 
       drawScreenUI();
 
+      // Frame-error diagnostic overlay (2026-08-06): red serif text with the
+      // exception message + first stack line, self-clearing after 3s clean.
+      if (_frameError && _frameError.t > 0 && ctx) {
+        _frameError.t -= rawDt;
+        ctx.save();
+        ctx.fillStyle = 'rgba(120,10,10,0.85)';
+        ctx.font = 'bold 13px "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('FRAME ERROR: ' + _frameError.msg, 12, 12);
+        if (_frameError.st) ctx.fillText(_frameError.st.slice(0, 110), 12, 30);
+        ctx.restore();
+      }
+
       if (!state.accessibilityMode && state.perfectDodgeTimeDilation > 0 && !dilationFilterSupported) {
         // CRT fallback for environments without ctx.filter: cool tint + scanlines
         ctx.fillStyle = 'rgba(80, 140, 255, 0.06)';
@@ -1594,7 +1612,13 @@ function gameLoop(time) {
       }
     }
   } catch (e) {
-    console.error('frame error', e);
+    // 2026-08-06 diagnostic: log the MESSAGE first (it scrolls above the
+    // stack in devtools) and surface it on the canvas for 3s after the last
+    // error, so a frame crash is visible in-game without opening the console.
+    const msg = (e && e.message) ? String(e.message) : String(e);
+    console.error('frame error:', msg, e);
+    const st = (e && e.stack) ? String(e.stack).split('\n').slice(0, 2).join(' | ') : '';
+    _frameError = { msg, st, t: 3 };
     if (ctx) {
       try {
         ctx.filter = 'none';
