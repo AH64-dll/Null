@@ -136,3 +136,57 @@ Reviewer: Wave C review agent (read-only; no game files modified)
 4. Step-2 whip-back sweep direction (visual) + parry window from press (180ms) + snapshot swing arc at
    swing start. [LOW-MED]
 5. Optional: spreads ±design reading, black hole at true aim point, divide 10 dmg, reel-style root pull. [LOW]
+
+
+---
+
+## Wave D re-verification (74d78ce, review agent)
+
+Re-reviewed `git diff 7cfd41c..74d78ce` against all 6 report items; re-ran build +
+tests. No game files modified by this review.
+
+VERDICT: **ALL 6 ITEMS VERIFIED — GO.** Full suite 44 files / 1190 tests green
+(1185 → 1190; +5 new tests). Build clean, js/game.js regenerates identical.
+
+1. HIGH DPS contract — FIXED. data/operators.js renormalized and documented
+   (ratio = dmgMult·spellsPerCast[/divide +3×0.4] / rechargeS × 0.18).
+   Independently recomputed from the committed file: add 1.000, multiply 0.982,
+   subtract 1.080, divide 0.990, equals 0.900 — all inside 0.85-1.15. Root
+   explicitly excluded (AoE/CC utility; tick 10). New operators.test.js "DPS
+   contract" block asserts the band for every damage stance. Note for the
+   orchestrator: this supersedes §6's literal per-projectile numbers
+   (multiply 0.25×→0.6×, subtract 0.35×→0.6×, divide "10 dmg"→1.5×base=21,
+   equals cd 900ms→0.50s/dmgMult 2.5) — the contract is the stated intent; the
+   doc comments record the deltas. Accept.
+2. MED step-3 deflect reflect — FIXED. Step 3 destroys up to 3 AND spawns a
+   player-owned OperatorHomingBolt per projectile (dmg = proj.value, life
+   0.6s, aimed at nearest enemy; no-enemy fallback sends it back along its
+   incoming vector). Steps 1-2 stay destroy-only budget 1. Tests assert bolt
+   count/dmg/life/aim. Parry reflect unchanged (0.5× value — design silent).
+3. MED black-hole pull — FIXED. Per-enemy velocity accumulation (1200 px/s²,
+   cap 500 px/s, per-enemy pullV Map with dead/left-radius cleanup;
+   deterministic, no rng). An enemy 150px out now crosses ~400px in the first
+   second (vortex pin near center; test asserts ≥100px in 1s). tickDmg 8→10
+   (documented; root still excluded from the contract).
+4. LOW-MED parry window — FIXED. Parry branch no longer gated by `inActive`:
+   runs from the press through PARRY_WINDOW while `!swingHitDone` — effective
+   window ~170ms (0 → mid-sweep hit resolution at 0.17s; the last 10ms of the
+   180ms spec is absorbed by hit resolution). Test asserts a reflect during
+   the windup (elapsed 0.05).
+5. LOW-MED step-2 whip-back + swingArc snapshot + spreads + aim point —
+   FIXED. SlashTrail gains `opts.reverse` (backward-compatible); draw()
+   mirrors start/spin and the φ overlay for step 2; swing arc snapshotted in
+   `this.swingArc` at _doSwing and used by both _applySwingHit and draw()
+   (fallback for pre-snapshot state) — mid-swing TAB cannot retroactively
+   widen the hit wedge (test covers it). spreadDeg is now a true HALF-WIDTH:
+   outer projectiles at exactly ±8°/±5.7° (tests updated). Black hole spawns
+   at window.mouseX/Y when available (else 320px fallback), clamped
+   40..W-40/40..H-40.
+6. LOW items — RESOLVED (spreads, aim point, swingArc) as above. Remaining
+   accepted-as-documented deltas: divide missile 21 dmg, equals cd 0.5s,
+   root tick 10 (all contract-driven and commented in data/operators.js).
+
+Residual notes (no action required): parry ≈170ms not 180ms (hit-resolution
+rounding); arena width doc drift (1000px vs "960px") is pre-existing;
+`_startBlink` comment "no rng" still technically inaccurate (22 seeded rand()
+draws — determinism preserved).
