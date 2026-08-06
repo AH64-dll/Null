@@ -426,7 +426,8 @@ describe('φ Phi — golden-angle arc cosmetic (draw)', () => {
 
     expect(fakeCtx.depth).toBe(depthBefore);
     expect(fakeCtx.top).toMatchObject({ tx: 0, ty: 0, sx: 1, sy: 1, alpha: 1 });
-    const goldenStart = p.slashAngle + KatanaPlayer.GOLDEN_ANGLE - Math.PI / 2;
+    // phiStart re-derives from the new 110° step-1 sweep (half = STEP_ARC[0]/2)
+    const goldenStart = p.slashAngle + KatanaPlayer.GOLDEN_ANGLE - KatanaPlayer.STEP_ARC[0] / 2;
     expect(arcSpy.mock.calls.some((c) =>
       c[0] === 0 && c[1] === 0
       && Math.abs(c[2] - p.slashRadius) < 1e-9
@@ -442,7 +443,7 @@ describe('φ Phi — golden-angle arc cosmetic (draw)', () => {
     p.swingSword(0);
     const arcSpy = vi.spyOn(fakeCtx, 'arc');
     p.draw();
-    const goldenStart = p.slashAngle + KatanaPlayer.GOLDEN_ANGLE - Math.PI / 2;
+    const goldenStart = p.slashAngle + KatanaPlayer.GOLDEN_ANGLE - KatanaPlayer.STEP_ARC[0] / 2;
     expect(arcSpy.mock.calls.some((c) =>
       c[0] === 0 && c[1] === 0
       && Math.abs(c[2] - p.slashRadius) < 1e-9

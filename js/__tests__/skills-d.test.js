@@ -335,7 +335,8 @@ describe('W5 ≠ Mismatch (Task D)', () => {
     p.swordCooldown = 0;
     p.attackDuration = 0;
     p.swingSword(0);
-    p.update(0.1); // the delayed step-1 hit resolves → kill
+    p.update(0.1);
+    p.update(0.1); // the delayed step-1 hit resolves at mid-sweep → kill
     expect(e.dead).toBe(true);
     expect(state.nextShotUnequal).toBe(false);
   });
@@ -394,12 +395,14 @@ describe('E1 Finisher Momentum (Task D)', () => {
     return e;
   }
 
-  // swing + advance past the 0.08s windup so the delayed hit resolves.
+  // swing + advance past the mid-sweep hit (WINDUP + SWING_ACTIVE/2 = 0.17s)
+  // so the delayed hit resolves.
   function swing(p, step, angle = 0) {
     p.comboStep = step;
     p.swordCooldown = 0;
     p.attackDuration = 0;
     p.swingSword(angle);
+    p.update(0.1);
     p.update(0.1);
   }
 
@@ -419,8 +422,9 @@ describe('E1 Finisher Momentum (Task D)', () => {
     swing(p, 3); // finisher kills → step 2
     expect(p.comboStep).toBe(2);
 
-    // the next swing is a step 2 (reverse arc) — kill the rear enemy → step 3
-    const e2 = weakEnemy(400, 350);
+    // the next swing is a step 2 — still centered on the aim (direction
+    // control), so a second enemy in the same arc zone dies → step 3
+    const e2 = weakEnemy(600, 350);
     state.enemies = [e2];
     swing(p, 2);
     expect(e2.dead).toBe(true);
@@ -445,7 +449,7 @@ describe('E1 Finisher Momentum (Task D)', () => {
 
   it('a step-2 kill still advances to step 3 (momentum only bends finishers)', () => {
     const p = makePlayer();
-    const e = weakEnemy(400, 350); // step-2 reverse arc
+    const e = weakEnemy(600, 350); // step-2 arc is centered on the aim
     state.enemies = [e];
     swing(p, 2);
     expect(e.dead).toBe(true);

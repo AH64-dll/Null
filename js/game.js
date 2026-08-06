@@ -7093,12 +7093,30 @@ class KatanaPlayer {
   static SWORD_CD = 0.5;         // cooldown (s) after the step-3 finisher
   static STEP_LOCK = 0.5;        // cooldown (s) between steps 1→2, 2→3
   static STEP_DMG = [14, 14, 20];          // base damage per step (value-scaled below)
-  static STEP_ARC = [Math.PI, Math.PI, Math.PI * 2]; // sweep per step; step 2 reverses
+  // 2026-08-06 sword direction rework: EVERY step is centered on the CURRENT
+  // aim — the old step-2 reversal (angle + π) is gone, so the player can
+  // direct every swing. Step 1 = forward slash (110°), step 2 = return slash
+  // over the SAME arc zone sweeping the opposite rotational direction around
+  // the same aim axis (110°), step 3 = wide finisher (230° — deliberately NOT
+  // a full 360° spin, so the aim still matters on the finisher). Radians:
+  // 110° = 1.91986…, 230° = 4.01425…. STEP_DMG + 0.2·eff scaling is the
+  // balance contract and is UNCHANGED.
+  static STEP_ARC = [
+    (110 * Math.PI) / 180,
+    (110 * Math.PI) / 180,
+    (230 * Math.PI) / 180,
+  ];
   static STEP_HITSTOP = [0.03, 0.05, 0.08]; // hitstop on a landed step
   static WINDUP = 0.08;          // anticipation before active frames (aim-locked)
-  static SWING_ACTIVE = 0.18;    // active damage frames after the windup
+  static SWING_ACTIVE = 0.18;    // active sweep frames after the windup
   static SWING_DURATION = 0.26;  // WINDUP + SWING_ACTIVE per step
+  // The delayed hit resolves when the blade crosses the arc CENTER —
+  // WINDUP + SWING_ACTIVE/2 = 0.17s in (mid-sweep), so damage connects
+  // exactly when the blade visually reaches the aim axis (see update()).
   static COMBO_TIMEOUT = 0.8;    // combo resets if no step lands within this (s)
+  // Aim assist: swing centers within 30° of the raw aim snap to a nearby
+  // enemy's angle (see _snapSwingAngle). Pure function of state, no rng.
+  static AIM_SNAP_HALF = (30 * Math.PI) / 180;
   static FINISHER_KNOCKBACK = 14; // px push away from the player on finisher hit
   static PISTOL_DMG = 14;        // base pistol damage (scaled by effectiveValue)
   static SWORD_DMG = 14;         // step-1/2 base damage — same as the pistol (scaled by effectiveValue)
@@ -7436,12 +7454,16 @@ class KatanaPlayer {
     this.x = clamp(this.x, this.size / 2, W - this.size / 2);
     this.y = clamp(this.y, this.size / 2, H - this.size / 2);
 
-    // Delayed swing hit: damage lands at the end of the windup (~0.08s in).
-    // No attackDuration guard: a large dt may decay the whole swing in one
-    // frame, and the pending hit must still resolve.
+    // Delayed swing hit: damage lands when the blade crosses the arc CENTER —
+    // mid-sweep, WINDUP + SWING_ACTIVE/2 = 0.17s into the swing, so the hit
+    // connects exactly when the blade visually reaches the aim axis (the
+    // single-instant wedge test in _applySwingHit fires once, no sweeping
+    // hitbox). No attackDuration guard: a large dt may decay the whole swing
+    // in one frame, and the pending hit must still resolve — at the end of
+    // the swing at latest.
     if (!this.swingHitDone) {
       const elapsed = this.swingDuration - this.attackDuration;
-      if (elapsed >= KatanaPlayer.WINDUP) {
+      if (elapsed >= KatanaPlayer.WINDUP + KatanaPlayer.SWING_ACTIVE / 2) {
         this._applySwingHit();
         this.swingHitDone = true;
       }
@@ -7465,12 +7487,18 @@ class KatanaPlayer {
     }
 
     // Aim toward mouse when not dashing; locked during a swing windup so the
-    // arc direction is a commitment (the burst windup locks its cast aim too)
+    // arc direction is a commitment (the burst windup locks its cast aim too).
+    // The lock spans exactly the windup (elapsed < WINDUP ⟺ attackDuration >
+    // SWING_DURATION - WINDUP): once the blade starts sweeping, slashAngle is
+    // already fixed, so the aim is free to track the mouse for the next
+    // swing. dt-independent — a huge dt that decays the whole swing in one
+    // frame also resolves the pending hit (above) and releases the lock.
     if (!this.dashing) {
       if (this.burstWindup > 0) {
         this.angle = this.burstAim;
       } else {
-        const windupLock = !this.swingHitDone && this.attackDuration > KatanaPlayer.SWING_ACTIVE;
+        const windupLock = !this.swingHitDone &&
+          this.attackDuration > KatanaPlayer.SWING_DURATION - KatanaPlayer.WINDUP;
         if (windupLock) {
           this.angle = this.slashAngle;
         } else {
@@ -7763,8 +7791,12 @@ class KatanaPlayer {
     // Combo timeout is tracked in gameplay seconds by update(), not wall time.
     if (this.lastSwingTime > KatanaPlayer.COMBO_TIMEOUT) this.comboStep = 1;
     const step = this.comboStep;
-    // step 2 sweeps the reverse 180° arc; step 3 is the 360° finisher
-    const center = step === 2 ? angle + Math.PI : angle;
+    // 2026-08-06 direction control: EVERY step is centered on the CURRENT
+    // aim (optionally snapped to a nearby enemy by _snapSwingAngle). The old
+    // step-2 reversal (angle + π) is gone — step 2 is a return slash over the
+    // SAME arc zone, sweeping the opposite rotational direction around the
+    // same aim axis. Step 3 stays a wide (230°) finisher, not a spin.
+    const center = this._snapSwingAngle(angle);
     this.currentStep = step;
     this.comboStep = step; // current step until the hit resolves
     this.swordCooldown = this._chaosCooldown(step === 3 ? KatanaPlayer.SWORD_CD : KatanaPlayer.STEP_LOCK);
@@ -7778,13 +7810,36 @@ class KatanaPlayer {
     if (typeof playSlash === 'function') playSlash();
     else playHitConfirm(1);
 
-    // Animated sweep trail tracing this step's arc
+    // The single animated sweep trail tracing this step's arc (one per swing,
+    // 0.3s life — the only trail particle; the draw() cut arc + blade line
+    // are drawn on top of it). STEP_ARC supplies the 110°/110°/230° sweeps.
     state.particles.push(new SlashTrail(
       this.x, this.y, center, this.slashRadius,
       KatanaPlayer.STEP_ARC[step - 1],
       step === 3 ? '#ffd700' : '#00e5ff', 0.3
     ));
     return true;
+  }
+
+  // 2026-08-06 aim assist (optional, deterministic): if an enemy is within
+  // SLASH_RADIUS + enemy.size*0.5 of the player AND within 30° of the raw aim
+  // angle, the swing center snaps to that enemy's angle — the nearest-to-aim
+  // enemy wins. Pure function of state: zero rng, zero Date.now, so the
+  // seeded rng stream is untouched. Used by _doSwing ONLY (the perfect-dodge
+  // counter executeCounter tracks its own target and is NOT snapped).
+  _snapSwingAngle(angle) {
+    let snapped = null;
+    let bestDiff = KatanaPlayer.AIM_SNAP_HALF;
+    for (const enemy of state.enemies) {
+      if (enemy.dead) continue;
+      const d = Math.hypot(enemy.x - this.x, enemy.y - this.y);
+      if (d >= KatanaPlayer.SLASH_RADIUS + (enemy.size || 0) * 0.5) continue;
+      const ang = Math.atan2(enemy.y - this.y, enemy.x - this.x);
+      let diff = Math.abs(ang - angle) % (Math.PI * 2);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff < bestDiff) { bestDiff = diff; snapped = ang; }
+    }
+    return snapped === null ? angle : snapped;
   }
 
   _applySwingHit() {
@@ -7810,7 +7865,10 @@ class KatanaPlayer {
         const ang = Math.atan2(enemy.y - this.y, enemy.x - this.x);
         let diff = Math.abs(ang - center) % (Math.PI * 2);
         if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        // step 3 (2π) hits everything; steps 1-2 are ±90° around the center
+        // π Circumference (piBuffTimer) sweeps the full 2π and hits
+        // everything; otherwise the single-instant wedge is ±sweep/2 around
+        // the center — step 1/2: ±55° (110° arc), step 3: ±115° (230°
+        // finisher — wide, but NOT the full circle).
         if (sweep >= Math.PI * 2 || diff <= sweep / 2) {
           const dmg = baseDmg * this._damageMult(enemy) * (piWheel ? KatanaPlayer.PI_SWORD_MULT : 1);
           const landed = enemy.takeDamage(dmg, this);
@@ -8443,23 +8501,36 @@ class KatanaPlayer {
       const dur = this.swingDuration || KatanaPlayer.SWING_DURATION;
       const elapsed = dur - this.attackDuration;
       const drawProgress = clamp((elapsed - KatanaPlayer.WINDUP) / KatanaPlayer.SWING_ACTIVE, 0, 1);
+      // 2026-08-06 clean animation: the blade + cut arc sweep with a slight
+      // ease-out (fast first 60%, settle last 40%) — VISUAL ONLY; the hit
+      // timing in update()/_applySwingHit still uses the raw elapsed time.
+      const eased = 1 - (1 - drawProgress) * (1 - drawProgress);
       const step = this.currentStep || 1;
       const sweep = KatanaPlayer.STEP_ARC[step - 1] || Math.PI * 2;
       const start = this.slashAngle - sweep / 2;
-      const spin = start + sweep * drawProgress;
+      const spin = start + sweep * eased;
       const isFinisher = step === 3;
 
-      // sweep trail: translucent wedge from the swing start to the current blade
+      // Thin crisp cut arc: the swept portion of the swing (start → blade),
+      // fading as the blade advances — replaces the old translucent wedge
+      // fill so each swing reads as ONE clean crescent (this stroke + the
+      // single SlashTrail particle + the blade line; the wedge's heavy
+      // overlapping fill is gone). Draw-balanced, no rng.
+      ctx.save();
+      ctx.globalAlpha = 0.15 + 0.85 * (1 - eased);
       ctx.beginPath();
-      ctx.moveTo(0, 0);
       ctx.arc(0, 0, this.slashRadius, start, spin);
-      ctx.fillStyle = isFinisher ? 'rgba(255,215,0,0.16)' : 'rgba(0,229,255,0.15)';
-      ctx.fill();
+      ctx.strokeStyle = isFinisher ? 'rgba(255,215,0,0.9)' : 'rgba(0,229,255,0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
 
       // φ Phi: golden-angle echo arc — the visible sweep is rotated a golden
-      // 137.5° off the hit center. COSMETIC ONLY: the wedge+blade above and
-      // the hit logic in _applySwingHit are untouched (this overlay is drawn
-      // on top and never used for hit detection). Draw-balanced, no rng.
+      // 137.5° off the hit center. COSMETIC ONLY: this overlay is drawn on
+      // top and never used for hit detection. phiStart re-derives from the
+      // current STEP_ARC sweep (110°/110°/230° → half 55°/55°/115°), so the
+      // echo stays aligned with the new arcs. Draw-balanced, no rng.
       if (state.selectedChar === 'phi') {
         ctx.save();
         const phiStart = this.slashAngle + KatanaPlayer.GOLDEN_ANGLE - sweep / 2;
@@ -8474,6 +8545,7 @@ class KatanaPlayer {
       }
 
       // katana blade: bright steel edge sweeping from the hand (34px) outward
+      // at the EASED angle (ease-out applied to the visual sweep only)
       ctx.save();
       ctx.rotate(spin);
       ctx.lineCap = 'round';

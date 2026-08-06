@@ -419,7 +419,8 @@ describe('B4: character gimmicks', () => {
     state.enemies = [e];
     p.swordCooldown = 0;
     p.swingSword(0);
-    p.update(0.1); // windup passes → step-1 hit lands
+    p.update(0.1);
+    p.update(0.1); // mid-sweep (0.17s) → step-1 hit lands
     expect(e.maxHp - e.hp).toBeCloseTo(KatanaPlayer.SWORD_DMG * 2, 0);
   });
 
@@ -457,15 +458,15 @@ describe('3-step sword combo', () => {
     return p;
   }
 
-  // swing + advance past the 0.08s windup (hit resolves) and the 0.4s step
-  // lock (next step can fire)
+  // swing + advance past the mid-sweep hit (0.17s in: WINDUP +
+  // SWING_ACTIVE/2) and the 0.5s step lock (next step can fire)
   function swingAndHit(p, angle) {
     p.swingSword(angle);
     p.update(0.1);
     p.update(0.5);
   }
 
-  it('step 1 is a 180° arc toward aim: hits front, misses behind', () => {
+  it('step 1 is a 110° arc toward aim: hits front, misses behind', () => {
     const p = makePlayer(0);
     const front = makeEnemy(600, 350, 100);  // 100px right of the aim
     const behind = makeEnemy(400, 350, 100); // 100px behind the aim
@@ -476,51 +477,54 @@ describe('3-step sword combo', () => {
     expect(p.comboStep).toBe(2);
   });
 
-  it('step 2 sweeps the reverse 180° arc (aim direction matters)', () => {
+  it('step 2 is centered on the aim too (direction control): hits front, misses behind', () => {
     const p = makePlayer(0);
     const front = makeEnemy(600, 350, 100);
     const behind = makeEnemy(400, 350, 100);
     state.enemies = [front, behind];
     swingAndHit(p, 0); // step1: front
-    swingAndHit(p, 0); // step2: reversed → behind
-    expect(front.hp).toBe(100 - KatanaPlayer.STEP_DMG[0]);
-    expect(behind.hp).toBe(100 - KatanaPlayer.STEP_DMG[1]);
+    swingAndHit(p, 0); // step2: SAME aim axis → front again, not the rear
+    expect(front.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[1]);
+    expect(behind.hp).toBe(100);
     expect(p.comboStep).toBe(3);
   });
 
-  it('step 3 is a 360° finisher: 20 dmg everywhere, knockback, combo reset', () => {
+  it('step 3 is a 230° finisher: 20 dmg in a wide arc, knockback, combo reset', () => {
     const p = makePlayer(0);
-    const front = makeEnemy(600, 350, 100);
-    const behind = makeEnemy(400, 350, 100);
-    state.enemies = [front, behind];
-    const bx = behind.x;
+    const front = makeEnemy(600, 350, 100);     // 0° — dead ahead
+    const side = makeEnemy(500, 470, 100);      // 90° — inside the 115° half-sweep
+    const behind = makeEnemy(400, 350, 100);    // 180° — outside the 230° arc
+    state.enemies = [front, side, behind];
     const fx = front.x;
+    const sx = side.x;
     swingAndHit(p, 0);
     swingAndHit(p, 0);
     swingAndHit(p, 0); // finisher
-    expect(front.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[2]);
-    expect(behind.hp).toBe(100 - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
-    expect(behind.x).toBeCloseTo(bx - KatanaPlayer.FINISHER_KNOCKBACK, 5); // pushed away (angle π)
-    expect(front.x).toBeCloseTo(fx + KatanaPlayer.FINISHER_KNOCKBACK, 5);  // pushed away (angle 0)
+    expect(front.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
+    expect(side.hp).toBe(100 - KatanaPlayer.STEP_DMG[2]); // 90° is outside the 110° steps, inside the 230° finisher
+    expect(behind.hp).toBe(100); // the finisher is NOT a 360° spin
+    expect(front.x).toBeCloseTo(fx + KatanaPlayer.FINISHER_KNOCKBACK, 5); // pushed away (angle 0)
+    expect(side.x).toBeCloseTo(sx, 5);                                    // side knockback is vertical-only
     expect(p.comboStep).toBe(1);
     expect(state.hitstop).toBe(KatanaPlayer.STEP_HITSTOP[2]);
   });
 
-  it('deals 14/14/20 base damage per step (enemies placed in each arc)', () => {
+  it('deals 14/14/20 base damage per step (all centered on the same aim)', () => {
     const p = makePlayer(0);
+    // one enemy in the aim arc: every step hits the SAME zone now
     const e1 = makeEnemy(600, 350, 100);
     state.enemies = [e1];
-    swingAndHit(p, 0);
+    swingAndHit(p, 0); // step1
     expect(e1.hp).toBe(100 - KatanaPlayer.STEP_DMG[0]);
 
-    const e2 = makeEnemy(400, 350, 100);
+    const e2 = makeEnemy(600, 350, 100);
     state.enemies = [e2];
-    swingAndHit(p, 0); // step2 reverse arc covers the rear
+    swingAndHit(p, 0); // step2 — same arc zone
     expect(e2.hp).toBe(100 - KatanaPlayer.STEP_DMG[1]);
 
-    const e3 = makeEnemy(520, 350, 100);
+    const e3 = makeEnemy(600, 350, 100);
     state.enemies = [e3];
-    swingAndHit(p, 0); // step3 360°
+    swingAndHit(p, 0); // step3 finisher
     expect(e3.hp).toBe(100 - KatanaPlayer.STEP_DMG[2]);
   });
 
@@ -539,7 +543,7 @@ describe('3-step sword combo', () => {
     swingAndHit(p, 0); // step1 hits front
     expect(state.hitstop).toBe(0.03);
     state.hitstop = 0;
-    swingAndHit(p, 0); // step2 hits behind
+    swingAndHit(p, 0); // step2 hits front (same aim axis)
     expect(state.hitstop).toBe(0.05);
     state.hitstop = 0;
     swingAndHit(p, 0); // finisher
@@ -566,7 +570,7 @@ describe('3-step sword combo', () => {
     state.enemies = [e];
     swingAndHit(p, 0); // step1 → combo 2
     p.lastSwingTime = Date.now() - 900; // expire the window
-    swingAndHit(p, 0); // step1 again — hits the front enemy (a stale step2 would miss it)
+    swingAndHit(p, 0); // timeout reset → step1 again (a stale step2 would also hit the front now)
     expect(p.comboStep).toBe(2);
     expect(e.hp).toBe(100 - 28);
   });
@@ -579,16 +583,19 @@ describe('3-step sword combo', () => {
     expect(first).toBe(true);
     expect(p.swordCooldown).toBe(KatanaPlayer.STEP_LOCK);
     expect(p.attackDuration).toBe(KatanaPlayer.SWING_DURATION);
-    p.update(0.1); // step1 resolves
-    const second = p.swingSword(0);
+    p.update(0.1); // windup passes (0.08s) but the mid-sweep hit (0.17s) has NOT resolved yet
+    expect(p.swingHitDone).toBe(false);
+    p.update(0.1); // mid-sweep: step1 hit resolves → combo 2
+    p.update(0.1); // step lock down to 0.2s
+    const second = p.swingSword(0); // mash during the lock → buffered
     expect(second).toBe(false);
     expect(p.bufferedSword).toBeTruthy();
-    p.update(0.4); // lock clears → buffered step2 fires
+    p.update(0.25); // lock clears → buffered step2 fires (age 0.3 still fresh)
     expect(p.bufferedSword).toBeNull();
     expect(p.attackDuration).toBeGreaterThan(0);
-    p.update(0.1); // step2 resolves — reverse arc misses the front enemy
-    expect(e.hp).toBe(100 - KatanaPlayer.STEP_DMG[0]);
-    expect(p.comboStep).toBe(1); // reset on miss
+    p.update(0.2); // step2 resolves — same aim axis, so it HITS the front enemy
+    expect(e.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[1]);
+    expect(p.comboStep).toBe(3);
   });
 
   it('finisher grants the longer 0.5s cooldown', () => {
@@ -647,30 +654,30 @@ describe('3-step sword combo', () => {
 
   it('finisher momentum: a killing step 3 chains back to step 2 (2→3→2→3)', () => {
     const p = makePlayer(0);
-    // perpendicular enemy: covered by both the step-1 and step-2 arcs
-    const side = makeEnemy(500, 450, 34); // 14 → 20 → 6 → finisher kills
-    state.enemies = [side];
+    // enemy in the aim arc: covered by every step (same arc zone now)
+    const front = makeEnemy(560, 350, 34); // 14 + 14 + 20 → finisher kills
+    state.enemies = [front];
     swingAndHit(p, 0); // step 1
     expect(p.comboStep).toBe(2);
     swingAndHit(p, 0); // step 2
     expect(p.comboStep).toBe(3);
     swingAndHit(p, 0); // finisher kills
-    expect(side.dead).toBe(true);
+    expect(front.dead).toBe(true);
     expect(p.comboStep).toBe(2);
-    // the chain continues: the next swing is a step 2 (reverse arc)
-    const rear = makeEnemy(400, 350, 100);
-    state.enemies = [rear];
-    swingAndHit(p, 0); // step 2 reverse arc hits the rear
-    expect(rear.hp).toBe(100 - KatanaPlayer.STEP_DMG[1]);
+    // the chain continues: the next swing is a step 2, still aimed forward
+    const next = makeEnemy(560, 350, 100);
+    state.enemies = [next];
+    swingAndHit(p, 0); // step 2 hits the front enemy
+    expect(next.hp).toBe(100 - KatanaPlayer.STEP_DMG[1]);
     expect(p.comboStep).toBe(3);
     swingAndHit(p, 0); // non-lethal finisher resolves back to 1
-    expect(rear.hp).toBe(100 - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
+    expect(next.hp).toBe(100 - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
     expect(p.comboStep).toBe(1);
   });
 
   it('finisher momentum: a finisher that kills multiple enemies still chains to step 2', () => {
     const p = makePlayer(0);
-    state.enemies = [makeEnemy(500, 450, 34), makeEnemy(500, 250, 34)];
+    state.enemies = [makeEnemy(560, 350, 34), makeEnemy(600, 350, 34)];
     swingAndHit(p, 0); // step 1 hits both
     swingAndHit(p, 0); // step 2 hits both
     swingAndHit(p, 0); // finisher kills both
@@ -679,13 +686,13 @@ describe('3-step sword combo', () => {
 
   it('finisher momentum: a non-lethal finisher resolves back to step 1', () => {
     const p = makePlayer(0);
-    const side = makeEnemy(500, 450, 100);
-    state.enemies = [side];
+    const front = makeEnemy(560, 350, 100);
+    state.enemies = [front];
     swingAndHit(p, 0); // step 1
     swingAndHit(p, 0); // step 2
     swingAndHit(p, 0); // finisher hits but does not kill
-    expect(side.dead).toBe(false);
-    expect(side.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
+    expect(front.dead).toBe(false);
+    expect(front.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
     expect(p.comboStep).toBe(1);
   });
 
@@ -762,7 +769,8 @@ describe('sword hit sound', () => {
       const e = new Enemy(50, 500, 350, 'normal');
       state.enemies = [e];
       p.swingSword(0);
-      p.update(0.1); // windup passes → step-1 hit lands → enemy takeDamage plays the hit sound
+      p.update(0.1);
+      p.update(0.1); // mid-sweep (0.17s) → step-1 hit lands → enemy takeDamage plays the hit sound
       expect(spy).toHaveBeenCalledTimes(1);
       expect(e.maxHp - e.hp).toBeGreaterThan(0);
     } finally {

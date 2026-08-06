@@ -235,7 +235,8 @@ describe('0̸ NaN — chaos multipliers', () => {
     pinRng(c);
     const hpBefore = e.hp;
     p.swingSword(0); // step 1 — enemy 100px ahead is inside the 120px arc
-    p.update(0.1);   // resolves the delayed hit (elapsed 0.1 ≥ WINDUP 0.08)
+    p.update(0.1);
+    p.update(0.1);   // resolves the delayed hit at mid-sweep (0.17s ≥ WINDUP + SWING_ACTIVE/2)
     const expected = (KatanaPlayer.STEP_DMG[0] + effectiveValue(p.value) * 0.2) * (0.4 + 1.4 * c);
     expect(hpBefore - e.hp).toBeCloseTo(expected, 6);
   });

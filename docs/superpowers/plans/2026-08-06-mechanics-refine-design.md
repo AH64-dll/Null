@@ -172,3 +172,40 @@ After each wave: `npm run build` + `npm test` (full suite ~3min). Gate:
 100% of tests green INCLUDING new tests; no regressions; build clean. If red,
 dispatch fix agent(s) → re-run. Only when green AND a final independent review
 passes do we commit (user's 100% confidence loop).
+
+
+---
+
+## 6. FINALIZED NUMBERS (from research report 2026-08-06, RA2)
+
+### Sword (final)
+- Arcs: [110°, 110°, 230°], ALL centered on live aim. Step 2 = same-zone backhand re-cut (never aim+π).
+- Timing: windup 0.06s → active 0.18s → follow-through hold 0.05s → snap retract.
+- Damage: single wedge hit at sweep progress 0.5. Hit-stop 0.03/0.05/0.08. STEP_LOCK 0.5, SWORD_CD 0.5,
+  COMBO_TIMEOUT 0.8. Full 3-step cycle ≈ 0.9s.
+- Trail: ONE SlashTrail crescent 0.28s + thin arc stroke; NO wedge fill. Aim-snap ≤30° within
+  SLASH_RADIUS, instant, all 3 steps re-snap.
+- ★ NEW: deflect during SWING_ACTIVE — steps 1-2 destroy 1 projectile each; step 3 reflects up to 3,
+  becoming player-owned at their base damage for 0.6s. (Katana Zero bullet-deflect identity.)
+
+### Blink (SPACE, replaces jump)
+- 230px toward aim/move dir, cast 0.10s, i-frames 0.22s, cd 2.2s. Fail-fast: destination beyond bounds →
+  clamped teleport + 0.5s fail-cd. Passes through enemies. Afterimage particles. NO damage, NO counter.
+- Buffered: SPACE during an action queues blink for action end.
+
+### Operators (Noita-style data model in data/operators.js)
+- Fields: { symbol, name, desc, gunType, spellsPerCast, spreadDeg, castDelayS, rechargeS, dmgMult,
+  swordArcDeg, swordEffect, unlockWave, weaponDesc }
+- add +: beam hitscan (current pistol look), arc 90°, knockback. Start unlocked.
+- multiply ×: 5 missiles, ±8°, 0.25× dmg each, cd 550ms, homing 240°/s after 0.15s, life 1.5s, arc 60°.
+  Unlock wave 3.
+- subtract −: 5 pellets ±5.7°, 0.35× each, drain 1 HP per pellet (cap 3/volley), arc 40° + pull.
+  Unlock wave 6.
+- root √: gravity well at aim point — radius 180px, pull 1200 px/s², 4s, tick 8 dmg/0.5s, ExpandingRing,
+  cd 6s, arc 50° + reel-pull on sword hit. Unlock wave 9.
+- divide ÷: missile 10 dmg + splitCount 3 fragments at 0.4× on kill/hit, arc 50° + split-on-kill. Unlock 12.
+- equals =: parry 180ms window on sword press, reflects projectiles ≤120px, internal cd 0.9s; gun = homing
+  bolt (nearest-enemy seek), cd 900ms. Unlock 15.
+- Stance swap: TAB (0.35s swap cd). HUD: STANCE indicator (owned symbols, active bracketed).
+- DPS contract: volley/pellet ceilings ≈ 1.0-1.25× current pistol; if weak at range raise homing turn
+  rate to 360°/s BEFORE touching damage.

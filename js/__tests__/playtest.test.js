@@ -1898,11 +1898,11 @@ describe('W6 C2 finisher whiteout + A4 prime burst (Task E wiring)', () => {
   // Stationary enemy with controlled hp: value drives the factorize payload
   // (40 → [2,2,2,5]) while hp 40 makes step1(14)+step2(14)+step3(20) kill it
   // EXACTLY on step 3. Two footguns shaped this setup:
-  //   - Step 2 sweeps the REVERSE arc (center = aimAngle + π), so a plain
-  //     placement hits step 1 but always misses step 2 — the combo resets to
-  //     step 1 and the kill lands on a step-1 hit (no finisherKill). The
-  //     player's π Circumference buff (piBuffTimer) makes ALL steps sweep 360°
-  //     — an in-game mechanic, not a test hack — so the 1→2→3 chain lands.
+  //   - Since the 2026-08-06 direction rework every step is centered on the
+  //     aim, so a plain placement WOULD chain 1→2→3; the π Circumference
+  //     buff (piBuffTimer, 360° sweeps) is still used to make the chain
+  //     immune to enemy wobble drifting the angle out of the ±55°/±115° arcs
+  //     (an in-game mechanic, not a test hack).
   //   - Every enemy wobbles (~0.2px/frame) regardless of speed, and its touch
   //     sets hitstop 0.04 — so the enemy needs enough standoff: size 20 keeps
   //     the contact range (size*0.5 + player.size*0.5 = 30) below the 40px

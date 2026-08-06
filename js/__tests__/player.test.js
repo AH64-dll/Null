@@ -253,7 +253,8 @@ describe('C5 F! Factorial', () => {
     p.swordCooldown = 0;
     p.attackDuration = 0;
     p.swingSword(0);
-    p.update(0.1); // windup passes; no enemies → miss resets the stack
+    p.update(0.1);
+    p.update(0.1); // mid-sweep (0.17s); no enemies → miss resets the stack
     expect(p.comboStep).toBe(1);
     expect(p.factStack).toBe(0);
   });
@@ -268,6 +269,7 @@ describe('C5 F! Factorial', () => {
     state.enemies = [e];
     p.swingSword(0);
     p.update(0.1);
+    p.update(0.1); // mid-sweep (0.17s) → step-1 hit lands
     expect(e.maxHp - e.hp).toBeCloseTo(14 * 24, 0);
     expect(p.factStack).toBe(4);
   });
@@ -766,6 +768,7 @@ describe('W6 finisherKill hook (Task C)', () => {
     p.attackDuration = 0;
     p.swingSword(angle);
     p.update(0.1);
+    p.update(0.1); // advance past the mid-sweep hit (WINDUP + SWING_ACTIVE/2)
   }
 
   // Value-1 enemy trimmed to hp 5: the constructor folds in getHpMult() ×3
@@ -793,8 +796,8 @@ describe('W6 finisherKill hook (Task C)', () => {
   });
 
   it('emits once per enemy: two enemies killed by one finisher → exactly 2 emits', () => {
-    const e1 = weakEnemy(600, 350);
-    const e2 = weakEnemy(400, 350);
+    const e1 = weakEnemy(600, 350); // both INSIDE the 230° finisher arc
+    const e2 = weakEnemy(560, 350);
     state.enemies = [e1, e2];
     swing(3);
     expect(e1.dead).toBe(true);
@@ -812,7 +815,7 @@ describe('W6 finisherKill hook (Task C)', () => {
   });
 
   it('does not emit on a step-2 kill', () => {
-    const e = weakEnemy(400, 350); // step-2 sweeps the reversed arc
+    const e = weakEnemy(600, 350); // step-2 is centered on the aim like step 1
     state.enemies = [e];
     swing(2);
     expect(e.dead).toBe(true);

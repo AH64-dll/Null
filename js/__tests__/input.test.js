@@ -89,11 +89,11 @@ describe('3-step combo through mouse input', () => {
     mouseDownAt(2, 600, 350);
     p.update(0.5);
     expect(p.comboStep).toBe(2);
-    // aim left (angle π): step 2's reverse arc covers the same enemy
-    mouseDownAt(2, 400, 350);
+    // step 2 is centered on the SAME aim: keep aiming at the enemy
+    mouseDownAt(2, 600, 350);
     p.update(0.5);
     expect(p.comboStep).toBe(3);
-    // step 3 is the 360° finisher
+    // step 3 is the 230° finisher — still centered on the aim
     mouseDownAt(2, 600, 350);
     p.update(0.5);
     expect(p.comboStep).toBe(1);
