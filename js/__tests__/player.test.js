@@ -241,7 +241,6 @@ describe('C5 F! Factorial', () => {
     p.hp = 70;
     p.invincible = 0;
     p.dashTimer = 0;
-    p.jumping = false;
     p.takeDamage(5);
     expect(p.factStack).toBe(0);
   });

@@ -46,17 +46,20 @@ function resetState() {
   window.keyBindings = null;
 }
 
-describe('B4: jump i-frames', () => {
+describe('B4: blink i-frames', () => {
   beforeEach(resetState);
 
-  it('airtime no longer grants invincibility beyond JUMP_IFRAME', () => {
+  it('blink grants exactly BLINK_IFRAME of invincibility (jump removed)', () => {
     const p = new Player('0');
     p.invincible = 0;
-    p.jump();
-    expect(p.invincible).toBe(KatanaPlayer.JUMP_IFRAME);
+    p.blink(0);
+    expect(p.invincible).toBe(KatanaPlayer.BLINK_IFRAME);
     for (let i = 0; i < 25; i++) p.update(0.01);
     expect(p.invincible).toBe(0);
-    expect(p.jumping).toBe(true);
+    // the Z-hop jump is fully removed — no stale jump state may survive
+    expect(p.z).toBeUndefined();
+    expect(p.vz).toBeUndefined();
+    expect(p.jumping).toBeUndefined();
     p.takeDamage(10);
     expect(p.hp).toBe(p.maxHp - 10);
   });
@@ -386,7 +389,6 @@ describe('B4: powerup buffs apply', () => {
     p.hp = 70;
     p.invincible = 0;
     p.dashTimer = 0;
-    p.jumping = false;
     p.shieldHp = 10;
     p.takeDamage(10);
     expect(p.hp).toBe(70);
@@ -404,7 +406,6 @@ describe('B4: character gimmicks', () => {
     p.hp = 70;
     p.invincible = 0;
     p.dashTimer = 0;
-    p.jumping = false;
     p.takeDamage(10);
     expect(p.value).toBe(40);
     expect(p.hp).toBe(70);

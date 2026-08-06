@@ -14,7 +14,7 @@ import { Enemy } from './enemy.js';
 // finisher burst. Guarded at the call site (cross-task contract).
 import { factorize } from './enemy-utils.js';
 import { Clone, LedgerFragmentPickup, Pickup, Powerup } from './powerups.js';
-import { initAudio, initMusic, startMusic, stopMusic, updateMusic, playHeartbeat, suspendAudio, resumeAudio, playHurt, playJump, playPickup, playPowerup, playPowerupPickup, playDeath, playHitConfirm, playBlock, playEventStart, playEventEnd, playGauntletStart, playBestiaryComplete, getMasterVolume, setMasterVolume, playZoneDetonate, playBossTick } from './audio.js';
+import { initAudio, initMusic, startMusic, stopMusic, updateMusic, playHeartbeat, suspendAudio, resumeAudio, playHurt, playPickup, playPowerup, playPowerupPickup, playDeath, playHitConfirm, playBlock, playEventStart, playEventEnd, playGauntletStart, playBestiaryComplete, getMasterVolume, setMasterVolume, playZoneDetonate, playBossTick } from './audio.js';
 import { state } from './state.js';
 import { hooks } from './hooks.js';
 import { startWave, endWave, spawnEnemy } from './wave.js';
@@ -1590,13 +1590,11 @@ function handleAction(action) {
   if (!state.player || !state.gameRunning || state.gameOver) return;
   switch (action) {
     case 'dash': state.player.dash(); break;
-    case 'jump': {
-      const jp = state.player;
-      const wasAirborne = jp.jumping || jp.z > 0;
-      jp.jump();
-      if (!wasAirborne && (jp.jumping || jp.z > 0)) playJump();
-      break;
-    }
+    // SPACE blink teleport (2026-08-06: replaces the removed Z-hop jump).
+    // SFX (playBlink) fires inside KatanaPlayer.blink() so the buffered path
+    // (update() executes a queued blink at action end) sounds identical to a
+    // direct press.
+    case 'blink': state.player.blink(state.aimAngle); break;
     case 'sword':
       // R2 ROUND UP (Task E, conflict #2): at combo ≥ 25 with the internal
       // cd ready, a sword-key press-and-hold CHARGES the cashout — no swing

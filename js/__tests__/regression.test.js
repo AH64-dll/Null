@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Player } from '../player.js';
+import { KatanaPlayer } from '../katana-player.js';
 import { state } from '../state.js';
 
 describe('Critical gameplay regression checks', () => {
@@ -53,23 +54,26 @@ describe('Critical gameplay regression checks', () => {
   it('player spawns at the center of the screen (free-floating)', () => {
     expect(player.x).toBe(500);
     expect(player.y).toBe(350);
-    expect(player.jumping).toBe(false);
+    expect(player.jumping).toBeUndefined(); // Z-hop jump is fully removed
     expect(player.hp).toBe(85);
     expect(player.maxHp).toBe(85);
   });
 
-  it('jump is a Z-axis hop: rises off its floating height and returns', () => {
-    player.jump();
-    expect(player.jumping).toBe(true);
-    let rose = false;
+  it('blink is a teleport: moves BLINK_RANGE instantly, no Z-axis drift', () => {
+    const x0 = player.x;
+    player.blink(0);
+    expect(player.x).toBe(x0 + KatanaPlayer.BLINK_RANGE); // instant teleport
+    expect(player.y).toBe(350); // no Z-axis: vertical position never changes
+    expect(player.invincible).toBe(KatanaPlayer.BLINK_IFRAME);
+    expect(player.blinkCooldown).toBe(KatanaPlayer.BLINK_CD);
+    let drifted = false;
     for (let i = 0; i < 60; i++) {
       player.update(1 / 60);
-      expect(player.y).toBe(350); // floating height never changes
-      if (player.z > 0) rose = true;
+      if (player.x !== x0 + KatanaPlayer.BLINK_RANGE) drifted = true;
     }
-    expect(rose).toBe(true);          // the hop actually rises
-    expect(player.z).toBe(0);         // and returns to its own height
-    expect(player.jumping).toBe(false);
+    expect(drifted).toBe(false); // the teleport already happened — no drift
+    expect(player.invincible).toBe(0); // i-frames decay cleanly
+    expect(player.blinkCooldown).toBeLessThan(KatanaPlayer.BLINK_CD);
   });
 
   it('player can dash', () => {

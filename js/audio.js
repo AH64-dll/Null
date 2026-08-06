@@ -242,14 +242,16 @@ export function playCounterStinger() {
   playTone(1600, 0.1, 'sine', 0.06);
 }
 
-// ── Task D: missing SFX (hurt / jump / pickup / powerup / death) ──
+// ── Task D: missing SFX (hurt / blink / pickup / powerup / death) ──
 export function playHurt() {
   playTone(150, 0.12, 'sawtooth', 0.1);
   playTone(95, 0.18, 'square', 0.06);
 }
-export function playJump() {
-  playTone(300, 0.07, 'sine', 0.03);
-  playTone(520, 0.06, 'sine', 0.02);
+export function playBlink() {
+  // quick whoosh: two descending tones — the second is delayed ~80ms so the
+  // arrival lands after the cast telegraph (same playTone style as playJump).
+  playTone(700, 0.08, 'sine', 0.04);
+  setTimeout(() => playTone(350, 0.06, 'sine', 0.03), 80);
 }
 export function playPickup() {
   playTone(660, 0.06, 'sine', 0.05);

@@ -15,7 +15,7 @@ const GOOD = {
   gun: ['mouse1'],
   sword: ['mouse3', 'mouse2'],
   dash: ['shift'],
-  jump: [' '],
+  blink: [' '],
 };
 
 async function freshLoad(storage) {

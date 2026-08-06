@@ -199,7 +199,7 @@ describe('data/keys.js', () => {
     expect(DEFAULT_KEYS.sword).toContain('mouse3');
     expect(DEFAULT_KEYS.sword).toContain('mouse2');
     expect(DEFAULT_KEYS.dash).toContain('shift');
-    expect(DEFAULT_KEYS.jump).toContain(' ');
+    expect(DEFAULT_KEYS.blink).toContain(' ');
     expect(DEFAULT_KEYS.reel).toContain('r');
   });
 

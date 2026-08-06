@@ -22,6 +22,7 @@
 //   - Wave-25 UNDEFINED lock-escapes after UNDEFINED_LOCK_MISSES=3 rerolls.
 import { describe, it, expect, vi } from 'vitest';
 import { initGame, update, draw, deriveDailyTheorems, deriveWeeklyTheorems, weeklyKey } from '../main.js';
+import { KatanaPlayer } from '../katana-player.js';
 import { state } from '../state.js';
 import { W, H } from '../canvas.js';
 import { hooks } from '../hooks.js';
@@ -72,7 +73,7 @@ function mulberry32(seed) {
   };
 }
 
-const PLAYER_NUMERIC = ['x', 'y', 'z', 'vz', 'hp', 'maxHp', 'value', 'size', 'speed', 'invincible', 'dashTimer', 'swordCooldown', 'pistolCooldown', 'attackDuration', 'vx', 'vy'];
+const PLAYER_NUMERIC = ['x', 'y', 'hp', 'maxHp', 'value', 'size', 'speed', 'invincible', 'dashTimer', 'swordCooldown', 'pistolCooldown', 'attackDuration', 'vx', 'vy'];
 const ENTITY_NUMERIC = ['x', 'y', 'hp', 'maxHp', 'value', 'size', 'speed', 'life', 'vx', 'vy', 'dmg', 'alpha', 'rotation', 'strength'];
 
 function scanNaN(trace) {
@@ -691,7 +692,7 @@ describe('character ability coverage (read-only)', () => {
     expect(p0.value).toBe(v1 + 10);
   });
 
-  it('combat smoke through the update loop: sword, pistol, dash, jump advance state', () => {
+  it('combat smoke through the update loop: sword, pistol, dash, blink advance state', () => {
     const p = freshGame();
     p.hp = 1e9;
     p.maxHp = 1e9;
@@ -700,6 +701,9 @@ describe('character ability coverage (read-only)', () => {
     p.pistolCooldown = 0;
     p.dashTimer = 0;
     state.enemies = [new Enemy(20, p.x + 40, p.y, 'normal')];
+    // aim east for the whole smoke so dash and the queued blink stay +x
+    window.mouseX = p.x + 200;
+    window.mouseY = p.y;
 
     p.swingSword(0);
     expect(p.swordCooldown).toBeGreaterThan(0);
@@ -708,10 +712,18 @@ describe('character ability coverage (read-only)', () => {
     p.dash();
     expect(p.dashTimer).toBeGreaterThan(0);
     expect(p.invincible).toBeGreaterThan(0);
-    p.jump();
-    expect(p.vz).toBeGreaterThan(0); // jump sets vz; z integrates on update
-    for (let i = 0; i < 4; i++) p.update(1 / 60);
-    expect(p.z).toBeGreaterThan(0);
+    const bx = p.x, by = p.y;
+    // SPACE right after the dash is QUEUED (buffered) for the action end
+    p.blink(0);
+    expect(p.bufferedBlink).toBe(true);
+    // aim east so the queued blink (live aim at execution) resolves +x only
+    window.mouseX = bx + 200;
+    window.mouseY = by;
+    for (let i = 0; i < 40; i++) p.update(1 / 60); // dash + step lock end; queued blink fires
+    expect(p.x).not.toBe(bx); // dash moved x, then the blink added BLINK_RANGE
+    expect(p.y).toBe(by);
+    expect(p.bufferedBlink).toBe(false);
+    expect(p.blinkCooldown).toBeGreaterThan(0); // fresh cooldown was set
 
     for (let i = 0; i < 90; i++) update(1 / 60, 1 / 60);
     expect(state.gameOver).toBe(false);

@@ -5,7 +5,7 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, clamp, lerp, rng, effectiveValue } from './utils.js';
 import { Particle, SlashTrail, HitSpark, LaserTracer, ExpandingRing, FloatingText, BurstRing, DivideGlyph, ReelTether } from './effects.js';
-import { playDash, playGun, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide } from './audio.js';
+import { playDash, playGun, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide, playBlink } from './audio.js';
 import { Camera } from './camera.js';
 import { state } from './state.js';
 import { hooks } from './hooks.js';
@@ -25,14 +25,25 @@ export function charAbsorbMult(value) {
 
 export class KatanaPlayer {
   // ── PLACEHOLDER tuning constants — tune later ──
-  static JUMP_VZ = 620;          // initial upward velocity (px/s)
-  static GRAVITY_RISE = 1400;    // gravity while rising (px/s^2)
-  static GRAVITY_FALL = 2400;    // gravity while falling (px/s^2)
+  // 2026-08-06 BLINK (SPACE) — replaces the removed Z-hop jump. Short-range
+  // teleport: instant reposition toward the held movement direction (else the
+  // aim), clamped to the arena. FAIL-FAST: if the raw destination lands
+  // outside the arena, the blink still executes CLAMPED to the edge but the
+  // cooldown is only the 0.5s fail penalty — punishing careless wall blinks
+  // without blocking them entirely. No damage, no counter, no perfect-dodge
+  // interaction: pure movement. i-frames are the 0.22s blink window; the
+  // 0.10s cast is VISUAL ONLY (afterimage at origin + arrival flash) — the
+  // teleport itself is instant at call time, so the player is never
+  // stationary/vulnerable mid-cast. Fully deterministic: no rng, no Date.now.
+  static BLINK_RANGE = 230;      // teleport distance (px)
+  static BLINK_CD = 2.2;         // cooldown after a successful blink (s)
+  static BLINK_FAIL_CD = 0.5;    // cooldown after an out-of-bounds (clamped) blink (s)
+  static BLINK_IFRAME = 0.22;    // i-frames granted by a blink (s)
+  static BLINK_CAST = 0.10;      // visual cast/telegraph duration (s); teleport is instant
   static DASH_DIST = 150;        // dash travel distance (px)
   static DASH_TIME = 0.12;       // dash duration (s)
   static DASH_CD = 0.9;          // dash cooldown (s)
   static DASH_IFRAME = 0.18;     // i-frames granted by dash (s)
-  static JUMP_IFRAME = 0.12;     // i-frames while airborne (s)
   static PISTOL_CD = 0.18;       // pistol cooldown (s)
   // 3-step sword combo. Step lock cadence keeps single-target DPS within ±20%
   // of the old 360° swing (28/s): see Task C report DPS table.
@@ -123,6 +134,16 @@ export class KatanaPlayer {
     this.perfectDodgeWindow = 0;
     this.dashTimer = 0;
     this.dashCooldown = 0;
+    // BLINK (SPACE, 2026-08-06): cooldown + the 0.10s visual cast telegraph.
+    // bufferedBlink queues a SPACE press made during another action (sword
+    // swing / dash / step lock) — update() executes it the moment no action
+    // is active (mirrors bufferedSword). blinkOrigin/blinkDest are the
+    // afterimage + arrival-flash positions while the telegraph plays.
+    this.blinkCooldown = 0;
+    this.blinkCast = 0;
+    this.bufferedBlink = false;
+    this.blinkOrigin = null;
+    this.blinkDest = null;
     this.pistolCooldown = 0;
     // W4 SQUARE (Task E): true while the LMB pistol charge is in progress
     // (main.js mousedown/mouseup own the lifecycle). READ by the main.js
@@ -156,14 +177,8 @@ export class KatanaPlayer {
     this.swingHitDone = true;    // no pending delayed hit
     this.swingDuration = KatanaPlayer.SWING_DURATION;
 
-    // Hurt / landing feedback
+    // Hurt feedback
     this.hurtFlash = 0;
-    this.landTimer = 0;
-
-    // Z-axis hop (top-down, no global gravity)
-    this.z = 0;
-    this.vz = 0;
-    this.jumping = false;
 
     // Visual trail state (reused by draw())
     this.trail = [];
@@ -227,6 +242,8 @@ export class KatanaPlayer {
     this.pistolCooldown = Math.max(0, this.pistolCooldown - dt);
     this.swordCooldown = Math.max(0, this.swordCooldown - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    this.blinkCooldown = Math.max(0, this.blinkCooldown - dt);
+    this.blinkCast = Math.max(0, this.blinkCast - dt);
     this.invincible = Math.max(0, this.invincible - dt);
     this.perfectDodgeWindow = Math.max(0, this.perfectDodgeWindow - dt);
     this.attackDuration = Math.max(0, this.attackDuration - dt);
@@ -347,18 +364,16 @@ export class KatanaPlayer {
       this.value += this.value * (Math.E / 100) * dt;
     }
 
-    // Z-hop physics
-    if (this.jumping) {
-      const g = this.vz > 0 ? KatanaPlayer.GRAVITY_RISE : KatanaPlayer.GRAVITY_FALL;
-      this.vz -= g * dt;
-      this.z += this.vz * dt;
-      if (this.z <= 0) {
-        this.z = 0;
-        this.vz = 0;
-        this.jumping = false;
-        this._landingDust();
-        this.landTimer = 0.15;
-      }
+    // BLINK buffering (2026-08-06): a SPACE press queued during another
+    // action (sword swing, step lock, dash) executes here the moment no
+    // action is active — exactly like bufferedSword above. The queued blink
+    // never expires and is idempotent (re-pressing SPACE while buffered just
+    // re-sets the flag). Deterministic: pure timer/flag math, no rng.
+    if (this.bufferedBlink &&
+        this.swordCooldown <= 0 && this.attackDuration <= 0 &&
+        this.dashTimer <= 0 && !this.dashing) {
+      this.bufferedBlink = false;
+      this._startBlink();
     }
 
     // Dash movement
@@ -473,7 +488,6 @@ export class KatanaPlayer {
 
     // Feedback timers
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.5);
-    this.landTimer = Math.max(0, this.landTimer - dt);
   }
 
   // ── Combat ──────────────────────────────────────────────────────────────
@@ -911,7 +925,7 @@ export class KatanaPlayer {
     // accessibilityMode: thinner, dimmer arc — the damage is unchanged.
     const a11y = !!state.accessibilityMode;
     ctx.save();
-    ctx.translate(this.x, this.y - this.z);
+    ctx.translate(this.x, this.y);
     ctx.rotate(this.piWheelAngle);
     ctx.strokeStyle = a11y ? 'rgba(0,229,255,0.35)' : 'rgba(0,229,255,0.9)';
     ctx.lineWidth = (a11y ? 2 : 6) * ts;
@@ -1193,32 +1207,95 @@ export class KatanaPlayer {
     }
   }
 
-  // ── Jump (Shift) — Z-axis hop, no global gravity ─────────────────────────
-  jump() {
-    if (this.jumping || this.z > 0) return; // only if grounded
-    this.jumping = true;
-    this.vz = KatanaPlayer.JUMP_VZ;
-    this.invincible = Math.max(this.invincible, KatanaPlayer.JUMP_IFRAME);
-    // dust kick at the feet
-    for (let i = 0; i < 6; i++) {
-      state.particles.push(new Particle(
-        this.x + rand(-14, 14), this.y + rand(-4, 4),
-        rand(-20, 20), rand(-30, -5),
-        rand(2, 4), '#bbb', rand(0.2, 0.4)
-      ));
+  // ── Blink (Space) — teleport, replaces the removed Z-hop jump ─────────────
+  // Public entry point. `angle` is the aim direction (radians; main.js passes
+  // state.aimAngle). While another action is active (sword swing / step lock
+  // / dash) the press is QUEUED for the action end (bufferedBlink, executed
+  // in update()) — Dead Cells-style buffering, same spirit as bufferedSword.
+  // Returns true if the press was accepted (executed or buffered), false if
+  // the blink is on cooldown.
+  blink(angle) {
+    if (this.blinkCooldown > 0 || this.blinkCast > 0) return false;
+    if (this.swordCooldown > 0 || this.attackDuration > 0 ||
+        this.dashTimer > 0 || this.dashing) {
+      this.bufferedBlink = true;
+      return true;
     }
+    return this._startBlink(angle);
   }
 
-  _landingDust() {
-    // pop burst on touchdown
-    for (let i = 0; i < 8; i++) {
+  // The teleport itself — INSTANT at call time: position is set immediately,
+  // i-frames granted immediately, cooldown set immediately. blinkCast (0.10s)
+  // is a VISUAL-ONLY telegraph: the afterimage at the origin and the arrival
+  // flash at the destination play while it ticks down (drawn in draw()). The
+  // player is never stationary or vulnerable during the cast.
+  _startBlink(angle) {
+    // Direction: a held movement key WINS (Dead Cells precedent — the blink
+    // goes where the player is already moving); otherwise the aim. Same
+    // keyBindings read as dash()/move, so rebound movement keys work here.
+    const keys = window.keys || {};
+    const kb = window.keyBindings || {};
+    const moveUp = kb.moveUp || ['w', 'arrowup'];
+    const moveDown = kb.moveDown || ['s', 'arrowdown'];
+    const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
+    const moveRight = kb.moveRight || ['d', 'arrowright'];
+    let dx = 0, dy = 0;
+    if (moveUp.some(k => keys[k])) dy = -1;
+    if (moveDown.some(k => keys[k])) dy = 1;
+    if (moveLeft.some(k => keys[k])) dx = -1;
+    if (moveRight.some(k => keys[k])) dx = 1;
+    const dir = (dx !== 0 || dy !== 0)
+      ? Math.atan2(dy, dx)
+      : (typeof angle === 'number' ? angle : this.angle);
+
+    // FAIL-FAST: compute the raw destination, then clamp to the arena
+    // (size/2 .. W-size/2, H-size/2). If the RAW destination was out of
+    // bounds, the blink still executes — clamped to the edge — but the
+    // cooldown is the 0.5s fail penalty instead of the full 2.2s. Pure
+    // math, no rng: deterministic.
+    const rawX = this.x + Math.cos(dir) * KatanaPlayer.BLINK_RANGE;
+    const rawY = this.y + Math.sin(dir) * KatanaPlayer.BLINK_RANGE;
+    const minX = this.size / 2, maxX = W - this.size / 2;
+    const minY = this.size / 2, maxY = H - this.size / 2;
+    const destX = clamp(rawX, minX, maxX);
+    const destY = clamp(rawY, minY, maxY);
+    const failed = destX !== rawX || destY !== rawY;
+
+    this.blinkCooldown = failed ? KatanaPlayer.BLINK_FAIL_CD : KatanaPlayer.BLINK_CD;
+    this.invincible = Math.max(this.invincible, KatanaPlayer.BLINK_IFRAME);
+
+    // Telegraph state for the 0.10s visual cast (draw() renders the ghost
+    // '0' at the origin and the arrival flash at the destination).
+    this.blinkCast = KatanaPlayer.BLINK_CAST;
+    this.blinkOrigin = { x: this.x, y: this.y };
+    this.blinkDest = { x: destX, y: destY };
+
+    // Afterimage particles at the origin (gray/ink, drifting out slowly).
+    for (let i = 0; i < 12; i++) {
       const a = rand(0, Math.PI * 2);
       state.particles.push(new Particle(
-        this.x + rand(-12, 12), this.y + rand(-4, 4),
-        Math.cos(a) * rand(10, 34), Math.sin(a) * rand(4, 20) - 8,
-        rand(2, 5), '#aaa', rand(0.25, 0.5)
+        this.x, this.y,
+        Math.cos(a) * rand(2, 7), Math.sin(a) * rand(2, 7),
+        rand(3, 7), 'rgba(30,30,30,0.35)', rand(0.2, 0.4)
       ));
     }
+    // Arrival flash at the destination.
+    for (let i = 0; i < 10; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(
+        destX, destY,
+        Math.cos(a) * rand(3, 9), Math.sin(a) * rand(3, 9),
+        rand(3, 7), 'rgba(30,30,30,0.35)', rand(0.15, 0.35)
+      ));
+    }
+
+    // Instant teleport — position math only, passes through anything
+    // (enemies, hazards: no collision — top-down, no physics).
+    this.x = destX;
+    this.y = destY;
+
+    playBlink();
+    return true;
   }
 
   // ── Damage ────────────────────────────────────────────────────────────────
@@ -1266,21 +1343,30 @@ export class KatanaPlayer {
 
   // ── Draw (reuses old Player aesthetic: bold serif '0' glyph + primitives) ─
   draw() {
-    // Ground shadow: shrinks with jump height so the Z-hop reads in 2D
-    if (this.z > 0 || this.jumping) {
-      const shr = Math.max(0.35, 1 - this.z / 140);
+    // BLINK telegraph (2026-08-06): while the 0.10s visual cast plays, draw a
+    // fading ghost '0' afterimage at the origin and a gray arrival ring at
+    // the destination. Cosmetic only — the teleport already happened.
+    if (this.blinkCast > 0 && this.blinkOrigin && this.blinkDest) {
+      const cp = this.blinkCast / KatanaPlayer.BLINK_CAST; // 1 → 0
+      const ghostSize = this.size * 0.7;
       ctx.save();
-      ctx.translate(this.x, this.y);
-      ctx.scale(shr, shr * 0.4);
-      ctx.fillStyle = `rgba(0,0,0,${0.12 * shr})`;
+      ctx.globalAlpha = 0.4 * cp;
+      ctx.fillStyle = '#555';
+      ctx.font = `bold ${ghostSize}px "Times New Roman", serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('0', this.blinkOrigin.x, this.blinkOrigin.y);
+      ctx.globalAlpha = 0.5 * cp;
+      ctx.strokeStyle = 'rgba(30,30,30,0.35)';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, this.size * 0.6, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(this.blinkDest.x, this.blinkDest.y, this.size * (0.4 + 0.5 * (1 - cp)), 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
     ctx.save();
-    ctx.translate(this.x, this.y - this.z);
+    ctx.translate(this.x, this.y);
 
     const fontSize = this.size * 0.7;
 
@@ -1387,9 +1473,6 @@ export class KatanaPlayer {
         const wob = Math.sin(((progress * dur - KatanaPlayer.WINDUP) / KatanaPlayer.SWING_ACTIVE) * Math.PI);
         ctx.scale(1 + wob * 0.18, 1 - wob * 0.18);
       }
-    } else if (this.landTimer > 0) {
-      const lp = this.landTimer / 0.15;
-      ctx.scale(1 + lp * 0.12, 1 - lp * 0.12);
     } else if (!this.dashing) {
       const breathe = 1 + Math.sin(Date.now() * 0.003) * 0.015;
       ctx.scale(breathe, breathe);
@@ -1442,7 +1525,7 @@ export class KatanaPlayer {
 
     if (this.slashActive) {
       ctx.save();
-      ctx.translate(this.x, this.y - this.z);
+      ctx.translate(this.x, this.y);
       // sweep progress: active frames only (windup holds the blade at the start)
       const dur = this.swingDuration || KatanaPlayer.SWING_DURATION;
       const elapsed = dur - this.attackDuration;

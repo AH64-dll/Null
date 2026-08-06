@@ -74,7 +74,7 @@ vi.mock('../audio.js', async (importOriginal) => {
     playHitConfirm: vi.fn(), playBlock: vi.fn(), playExplosion: vi.fn(),
     playBossPhaseStinger: vi.fn(), playCounterStinger: vi.fn(), initMusic: vi.fn(),
     startMusic: vi.fn(), stopMusic: vi.fn(), updateMusic: vi.fn(),
-    setMusicVolume: vi.fn(), playHurt: vi.fn(), playJump: vi.fn(),
+    setMusicVolume: vi.fn(), playHurt: vi.fn(), playBlink: vi.fn(),
     playPickup: vi.fn(), playPowerup: vi.fn(), playDeath: vi.fn(),
     playSpecial: vi.fn(), playDivide: vi.fn(), playPowerupPickup: vi.fn(),
     playEventStart: vi.fn(), playEventEnd: vi.fn(),
