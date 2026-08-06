@@ -1,0 +1,4 @@
+- Prefers an investigation-first workflow: inspect and reconcile all existing plans and the current repository before implementation. Confidence: 0.98
+- Expects all applicable improvement and bug-fix plans to be implemented, followed by a thorough validation and release-readiness review. Confidence: 0.98
+- Prefers permission settings that minimize or eliminate confirmation prompts, seeking a turbo-like workflow. Confidence: 0.92
+- Prefers parallel sub-agent development for substantial coding work, with a hard limit of no more than three sub-agents. Confidence: 0.99

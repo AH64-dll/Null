@@ -1,14 +1,37 @@
 import { ctx, W, H } from './canvas.js';
-import { rand, randInt, dist, clamp, rng } from './utils.js';
-import { Particle, DigitGlyph, FloatingText, AbsorbParticle, BombProjectile, BlackHoleZone } from './effects.js';
+import { rand, randInt, dist, clamp, rng, effectiveValue } from './utils.js';
+import { Particle, DigitGlyph, FloatingText, AbsorbParticle, BombProjectile, BlackHoleZone, NumberCascade, ChainLine, PulseRing } from './effects.js';
 import { EnemyProjectile } from './enemy-projectile.js';
 import { NUMBER_FONTS, ANOMALY_MODIFIERS, ENEMY_TYPES } from '../data/enemies.js';
 import { BARKS, SHAKE_MAP, LEDGER_FRAGMENTS } from '../data/lore.js';
 import { playHit, playKill, playBlock, playExplosion } from './audio.js';
 import { state } from './state.js';
+import { hooks } from './hooks.js';
 import { Pickup, Powerup, LedgerFragmentPickup } from './powerups.js';
-import { INFINITY_MAX_GENERATIONS, MAX_ENEMIES_HARD_CAP, getClass, getHpMult, getDamageMult, pickEnemyType } from './enemy-utils.js';
+import { INFINITY_MAX_GENERATIONS, MAX_ENEMIES_HARD_CAP, getClass, getHpMult, getDamageMult, pickEnemyType, rollPowerupType } from './enemy-utils.js';
 export { getHpMult };
+
+// Explosives only arm their fuse once the player is this close (or attacks them).
+const EXPLOSIVE_AGGRO = 360;
+
+// W8 modulus |x| (Task B): melee-range hits (≤ 90px — the sword's reach at
+// the player's feet) roll a 30% chance to reflect 30% of the hit back at the
+// player. rng()-gated (seeded, deterministic — never Math.random).
+const MODULUS_REFLECT_RANGE = 90;
+const MODULUS_REFLECT_CHANCE = 0.3;
+const MODULUS_REFLECT_AMOUNT = 0.3;
+// W8 matrix 3×3 (Task B): the DETERMINANT window — the LAST 3 cells died
+// within 0.8s of each other (burst-finish or one same-hit multi-kill).
+const MATRIX_DETERMINANT_WINDOW = 0.8;
+// W8 zero (Task B): the curse count a 0-kill puts on the player.
+const ZERO_CURSE_COUNT = 3;
+// Damage sources that are NOT the player attacking — the zero curse never
+// consumes a charge and the modulus reflect never fires on them (burn DoT
+// ticks would drain the whole curse in a frame; bomb friendly-fire, ∅
+// canceller pulses, shield reflections and amicable mirroring are the tail of
+// the same attack, not new attacks).
+const NON_PLAYER_ATTACK_SOURCES = new Set(['burn', 'bomb', 'cancel', 'reflect', 'amicable', 'amicableMirror']);
+
 export class Enemy {
   constructor(value, x, y, forcedType) {
     this.x = x; this.y = y;
@@ -22,10 +45,18 @@ export class Enemy {
     this.size = def.sizeBase + Math.min(value * def.sizeScale, def.sizeCap);
     if (this.type === 'shooter' || this.type === 'kRanged') {
       this.shootTimer = def.shootInterval + rand(0, def.shootIntervalRand);
+      this.shootInterval = def.shootInterval;
+      this.shootIntervalRand = def.shootIntervalRand;
       this.preferredDist = def.preferredDistMin + rand(0, def.preferredDistRange);
     } else if (this.type === 'splitter' || this.type === 'fraction') {
       this.splitThreshold = def.splitThreshold;
-      this.splitCount = def.splitCount;
+      // W4 DIVISION theorem: splitters/fractions divide one extra generation
+      // (splitCount +1). The death splits below (splitter die / fraction
+      // takeDamage / fraction die) all read this property, so the theorem
+      // propagates to every split site from this single fold-in. W5
+      // CONTAGION (wave ≥ 41, Task B) adds another +1 generation — the horde
+      // chains harder in the band.
+      this.splitCount = def.splitCount + ((state.theorems || []).includes('division') ? 1 : 0) + ((state && state.wave >= 41) ? 1 : 0);
     } else if (this.type === 'negative') {
       this.drainRadius = def.drainRadius;
       this.drainRate = def.drainRateMin + Math.min(value * def.drainRateScale, def.drainRateCap);
@@ -47,7 +78,9 @@ export class Enemy {
       this.splitGenerations = INFINITY_MAX_GENERATIONS;
       this.generation = 0;
     } else if (this.type === 'shield') {
-      this.shieldHp = def.shieldHpMin + value * def.shieldHpScale;
+      const shieldPlayer = state && state.player;
+      const shieldEff = shieldPlayer && typeof shieldPlayer.value === 'number' ? effectiveValue(shieldPlayer.value) : 0;
+      this.shieldHp = 40 + 0.45 * shieldEff;
       this.maxShieldHp = this.shieldHp;
     } else if (this.type === 'dasher') {
       this.dashTimer = def.dashTimerMin + rand(0, def.dashTimerRand);
@@ -60,12 +93,147 @@ export class Enemy {
       this.voidTimer = def.voidTimerMin + rand(0, def.voidTimerRand);
     } else if (this.type === 'explosive') {
       this.fuseTimer = def.fuseTimer;
+      this.origFuseTimer = def.fuseTimer;
       this.ticking = false;
+      this._exploded = false;
     } else if (this.type === 'kMelee') {
       this.meleeTimer = 0;
       this.meleeCooldown = def.meleeCooldown;
+    } else if (this.type === 'factorial') {
+      // n! — every growthInterval (2.5s) value ×= tickCount (1→2→3→…).
+      // Growth is fully deterministic (no rng): value, size, HP, speed.
+      this.factorialTick = 1;
+      this.factorialTimer = def.growthInterval;
+      this.factTicks = 0;
+      this.factRingAngle = 0;
+    } else if (this.type === 'amicable') {
+      // 220/284 pair contract (Task B fills pairPartner + pairId at spawn):
+      // - pairPartner: the other live member (null once griefed/dead).
+      // - pairId: shared id on both members.
+      // - pairWindowT: 2s mutual-hit freshness counter (reset on either hit).
+      // - pairMutual: internal — both members were hit inside the mutual
+      //   window; cleared when the window lapses. Drives the 1.5× reward.
+      // - griefed: survivor flag after the partner dies.
+      this.pairPartner = null;
+      this.pairId = null;
+      this.pairWindowT = 0;
+      this.pairMutual = false;
+      this.griefed = false;
+      this.orbitRadius = 70;
+      this.orbitSpeed = 1.2;
+    } else if (this.type === 'lim') {
+      // Converger: consecutive shots turn faster; ANY damage resets the count.
+      this.limShots = 0;
+      this.limTimer = def.limInterval;
+      this.limShot = null;
+    } else if (this.type === 'phi') {
+      // Golden regen: 6%/s unhit (9%/s below half HP); any hit pauses 3s.
+      this.regenTimer = 0;
+      this.phiSpiralAngle = 0;
+    } else if (this.type === 'pi') {
+      // Ring emitter: expanding shockwave rings (enemy-local array {r,t}).
+      this.ringTimer = def.ringInterval;
+      this.rings = [];
+      this.ringLife = def.ringLife;
+      this.ringStartR = def.ringStartR;
+      this.ringMaxR = def.ringMaxR;
+      this.ringMaxAlive = def.ringMaxAlive;
+    } else if (this.type === 'canceller') {
+      // ∅: 130px death pulse cuts 30% of nearby enemies' HP into the payout.
+      this.cancelPulse = 0;
+      this.cancelPulseRadius = def.pulseRadius;
+      this.cancelPulseCut = def.pulseCut;
+    } else if (this.type === 'summation') {
+      // Σ: every 5s telegraphs 1s, then absorbs the nearest non-Σ enemy.
+      this.sumState = 'idle'; // 'idle' | 'windup' | 'stunned'
+      this.sumTimer = def.absorbInterval;
+      this.sumWindup = 0;
+      this.sumStunTimer = 0;
+      this.sumTarget = null;
+      this.sumInterval = def.absorbInterval;
+      this.sumWindupTime = def.absorbWindup;
+      this.sumRange = def.absorbRange;
+    } else if (this.type === 'matrix') {
+      // 3×3 (Task B): ONE entity whose 9 cells are the shared HP pool cut
+      // into ninths — cell k dies when the pool has lost (k+1)/9 of maxHp
+      // (see _recordMatrixCellKills; the pool-boundary model — no per-cell
+      // HP arrays, no hit-position math). Cell-death moments are stamped
+      // with state.gameTime for the DETERMINANT window in die(). Moves
+      // slower than standard homing.
+      this.matrixCellKills = [];
+      this.speed = (this.speed || 1) * 0.6;
+    } else if (this.type === 'zero') {
+      // 0 (Task B): HP 1, inert — the anti-kill decision. Drifts slowly
+      // toward the player, never attacks (projectile/contact both inert).
+      // Killing it curses the player (see die()).
+      this._zeroDrift = true;
+    } else if (this.type === 'inverse') {
+      // f⁻¹ (W8): nothing to arm here — the counter-retaliation fires inside
+      // takeDamage on source 'counter' (tagged by katana-player.js
+      // executeCounter). Movement is standard homing (update branch).
+    } else if (this.type === 'denominator') {
+      // p/q (W8): the 1.5s stationary-player timer (denIdleTimer) fills while
+      // the player's position is unchanged; on completion the buff applies
+      // (+200% speed, +50% dmg) and one fodder spawns. baseDamage captures the
+      // POST-class-fold damage below so the buff can be reverted on movement.
+      this.denIdleTimer = 0;
+      this.denLastPX = null;
+      this.denLastPY = null;
+      this.denActive = false;
+      this.baseDamage = null;
+    } else if (this.type === 'mirror') {
+      // e (W8): its value copies the player's effective value every 6s
+      // (state.gameTime boundary). HP/damage re-scale from value via the
+      // constructor formula (factorial recompute pattern); speed/size are
+      // constructor-time only. displayNumber is pinned to 'e' after
+      // generation below.
+      this.mirrorTick = Math.floor((state && state.gameTime ? state.gameTime : 0) / 6);
+    } else if (this.type === 'epsilon') {
+      // ε — contact pierces phaseIntangible: the FIRST deliberate phasing
+      // exception (i-char dash pass-through does not protect). No state —
+      // the bypass lives in the update() contact gate only.
+    } else if (this.type === 'vector') {
+      // î — deterministic orbit: sits exactly orbitRadius from the player
+      // and rotates at a constant orbitSpeed rad/s (no rng; the initial
+      // angle is the spawn→player direction, set on first update). Fires
+      // shots perpendicular to the radius (tangent to the orbit). The shot
+      // CADENCE honors the landed entry's shooter-style fields (Task A:
+      // shootInterval + shootIntervalRand) — seeded rng, deterministic per
+      // seed; the orbit itself stays rng-free.
+      this.orbitRadius = def.orbitRadius || 140;
+      this.orbitSpeed = def.orbitSpeed || 1.5; // rad/s — constant
+      this.orbitAngle = 0;
+      this.vectorOrbitInit = false;
+      this.vectorShotInterval = def.vectorShotInterval || def.shootInterval || 2.5;
+      this.vectorShotRand = def.shootIntervalRand || 0;
+      this.vectorShotTimer = this.vectorShotInterval + rand(0, this.vectorShotRand);
+    } else if (this.type === 'plotter') {
+      // f(x) — deterministic sine path (x = baseX + amp·sin(k·t),
+      // y = baseY + speed·t, t in seconds) + a short-lived damaging trail
+      // (per-enemy cell array; cells damage via per-frame distance checks,
+      // never as new enemy entities). The path ignores hitstun by design:
+      // the position is a pure function of the self-timer. Field names from
+      // the landed entry (Task A): plotAmplitude/plotFrequency/plotTrailLife;
+      // the y-drift rides the entry's standard speed stats (×60 px/s).
+      this.plotT = 0;
+      this.plotBaseX = this.x;
+      this.plotBaseY = this.y;
+      this.plotPrevX = this.x;
+      this.plotPrevY = this.y;
+      this.plotAmp = def.plotAmplitude || def.plotAmp || 90;
+      this.plotK = def.plotFrequency || def.plotK || 0.5;
+      this.plotSpeed = (def.plotSpeed ?? this.speed) * 60; // px/s along y
+      this.plotTrail = []; // {x, y, t} — t counts DOWN (cell life)
+      this.plotTrailLife = def.plotTrailLife || 1.0;
+      this.plotTrailRadius = def.plotTrailRadius || 9;
+      this.plotTrailSpacing = def.plotTrailSpacing || 14; // px between cells
+      this.plotTrailAccum = 0;
+    } else if (this.type === 'tangent') {
+      // Homes on the ½ clone while it lives (char 'h'), else the player.
+      // Target decision is per-update — no constructor state needed.
     }
     this.maxHp = this.hp;
+    this.baseSpeed = this.speed;
     this.damage = (3 + value * 1.2) * 5;
     this._class = getClass(this.type);
     if (this._class !== 'fodder') {
@@ -74,19 +242,35 @@ export class Enemy {
       this.maxHp = this.hp;
       this.damage = Math.floor(this.damage * getDamageMult());
     }
-    if ((state ? state.wave : 0) >= 5 && rng() < 0.10 && this.type !== 'boss') {
-      this.anomaly = ANOMALY_MODIFIERS[randInt(0, ANOMALY_MODIFIERS.length - 1)];
+    // p/q Denominator (W8): capture the FOLDED base damage so the +50% buff
+    // can be reverted cleanly when the player starts moving again.
+    if (this.type === 'denominator') this.baseDamage = this.damage;
+    // W4 RECURSION theorem: the anomaly roll is forced to 'recursive' for
+    // every enemy (no rng consumed — a theorem is a pre-run decision, so the
+    // seeded stream stays deterministic by construction). Without the theorem
+    // the roll is byte-identical to the baseline.
+    const recursionTheo = (state && state.theorems && state.theorems.includes('recursion'));
+    // W5 ANOMALY SURGE (Task B): wave ≥ 31 raises the anomaly roll from 10%
+    // to 30% (deterministic per seed — same seeded stream, same run).
+    if (this.type !== 'boss' && (recursionTheo || ((state ? state.wave : 0) >= 5 && rng() < ((state && state.wave >= 31) ? 0.30 : 0.10)))) {
+      this.anomaly = recursionTheo ? 'recursive' : ANOMALY_MODIFIERS[randInt(0, ANOMALY_MODIFIERS.length - 1)];
       this.hp = Math.floor(this.hp * 1.3);
       this.maxHp = this.hp;
     }
     // Triple HP
     this.hp = Math.floor(this.hp * 3);
     this.maxHp = this.hp;
+    // W8 zero (Task B): HP is forced to 1 no matter the wave inflation, and
+    // the drift is a fraction of the def speed — inert and barely mobile.
+    if (this.type === 'zero') {
+      this.hp = 1;
+      this.maxHp = 1;
+      this.speed = (this.speed || 0.4) * 0.15;
+    }
     this.skillTimer = rand(3, 6);
-    this.skillCooldown = 0;
     if (this.type === 'tank') {
       this.ledgerStacks = 0;
-      this.lastHitTimer = 0;
+      this.lastHitTimer = 6;
     }
     if (this.type === 'shield') {
       this.fractureStacks = 3;
@@ -105,12 +289,21 @@ export class Enemy {
     this.hitFlash = 0;
     this.flashTimer = 0;
     this.dead = false;
+    // W3 √ Root Reel stagger: the reel sets this to 0.4 and update() consumes
+    // it — while > 0 the enemy is locked in place (stagger). The field was
+    // planned dead ("wire the dead slowTimer field"); this is the wiring.
+    this.slowTimer = 0;
     this.spawnTimer = 0.3;
     this.damageFlash = 0;
+    this.subStamp = null;
+    this.hitSquash = 0;
     this.dissolveTimer = 0;
-    this.approachTimer = 0;
     this.contactCd = 0;
+    this.divisorTimer = 0;
     this.displayNumber = this.generateDisplayNumber();
+    // e Mirror (W8): the codex glyph replaces the value digits — its body
+    // shows 'e', and the 6s value sync is readable via the value readout.
+    if (this.type === 'mirror') this.displayNumber = 'e';
   }
 
   generateDisplayNumber() {
@@ -135,12 +328,106 @@ export class Enemy {
     return String(this.value);
   }
 
-  takeDamage(dmg, playerRef) {
+  // ignoreShield (W5 ≠ Mismatch, Task D): optional 4th param, default false
+  // so every existing caller is unchanged. true = the hit bypasses the shield
+  // HP pool AND the imaginary mid-phase intangibility below — the only two
+  // layers that gate on it.
+  takeDamage(dmg, playerRef, source, ignoreShield) {
     if (this.dead || this.dissolveTimer > 0) return false;
     playerRef = playerRef || state.player;
 
+    // Bomb friendly-fire guard (Task C flag): consume the flag so the very
+    // next non-bomb hit is never mistaken for a bomb, and route the damage
+    // through the 'bomb' source so fraction split chains and prime combo
+    // advance are suppressed for this hit (and its death, if it kills).
+    if (this.hitByBomb) {
+      this.hitByBomb = false;
+      source = 'bomb';
+    }
+
+    // W3 per-type takeDamage hooks. Documented placement: immediately after
+    // the bomb-source routing and BEFORE the divisor bonus and every
+    // mitigation layer (prime/shield/ledger/fracture) below.
+    //  - radix (√): per-hit shaping of the RAW incoming hit:
+    //    max(1, floor(√dmg)) — one big hit is wasted, many small hits win.
+    //  - lim (→0): ANY damage resets the convergence counter.
+    //  - phi (φ): any hit pauses the regen for 3s.
+    //  - summation (Σ): damage during the absorb telegraph cancels it and
+    //    stuns the Σ for 1s (windup-interrupt mechanic).
+    // W8 zero curse (Task B): killing a 0 curses the player's next 3 landed
+    // attacks at −50% damage. Consumed here per hit, at the raw-damage stage
+    // (the halved hit then flows through every mitigation layer below).
+    // NON_PLAYER_ATTACK_SOURCES never consume a charge — a burn DoT tick is
+    // not an attack (and would drain the whole curse in one frame).
+    // Cleansing rule: the curse wears off after 3 cursed attacks resolve
+    // (each landed player attack consumes one charge; shield-blocked and
+    // prime-combo hits count as resolved). The 0 CLEANSED pop fires when the
+    // last charge resolves. No timer, no rng — a pure count.
+    if (playerRef && playerRef.zeroCurse > 0 && !NON_PLAYER_ATTACK_SOURCES.has(source)) {
+      dmg = Math.floor(dmg * 0.5);
+      playerRef.zeroCurse--;
+      state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '0 CURSE −1', '#555', 0.6, null, 11));
+      if (playerRef.zeroCurse <= 0) {
+        state.floatingTexts.push(new FloatingText(
+          playerRef.x || this.x, (playerRef.y || this.y) - (playerRef.size || 20) - 12,
+          '0 CLEANSED', '#777', 1.0, null, 12
+        ));
+      }
+    }
+    // W8 modulus |x| (Task B): melee detection. Finding: takeDamage has NO
+    // source distinction between sword swings and pistol shots — both call
+    // with an undefined source (katana-player.js _applySwingHit:754 vs
+    // fireChargedPistol:646; the pistol's only extra arg is the W7
+    // ignoreShield 4th param, not a source flag). So melee is gated by
+    // proximity to the player (≤ 90px — the modulus's "within 90px" design
+    // range; the sword's reach is 120, so edge-of-reach swings do not
+    // reflect, and point-blank pistol shots do — documented approximation).
+    // rng() < 0.3 per melee hit; the roll happens at damage time on this
+    // enemy (no per-enemy state to reset).
+    if (this.type === 'modulus') {
+      const attacker = playerRef;
+      if (attacker && typeof attacker.x === 'number' && typeof attacker.y === 'number'
+          && Math.hypot(this.x - attacker.x, this.y - attacker.y) <= MODULUS_REFLECT_RANGE
+          && !NON_PLAYER_ATTACK_SOURCES.has(source)
+          && rng() < MODULUS_REFLECT_CHANCE) {
+        attacker.takeDamage(dmg * MODULUS_REFLECT_AMOUNT);
+        state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, 'REFLECT', '#c44', 0.6, null, 13));
+      }
+    }
+    if (this.type === 'radix') {
+      dmg = Math.max(1, Math.floor(Math.sqrt(dmg)));
+    }
+    if (this.type === 'lim') {
+      this.limShots = 0;
+    }
+    if (this.type === 'phi') {
+      this.regenTimer = 3;
+    }
+    if (this.type === 'summation' && this.sumState === 'windup') {
+      this.sumState = 'stunned';
+      this.sumStunTimer = 1;
+      this.sumTarget = null;
+      this.sumTimer = this.sumInterval;
+    }
+
+    // W2 Divide & Conquer: a DivideGlyph hit marks the enemy (divisorTimer =
+    // 4, set by Task C), and every hit lands 1.35× while it lasts. Applied
+    // after the bomb-source routing so a divide-flagged bomb hit still gets
+    // the bonus, but before the shield/ledger reductions so those layers are
+    // burned through faster too.
+    if (this.divisorTimer > 0) {
+      dmg = Math.floor(dmg * 1.35);
+    }
+
+    if (this.type === 'explosive' && !this.ticking) {
+      this.ticking = true;
+    }
+
     if (this.type === 'prime') {
       if (this.vulnerableTimer > 0) {
+      } else if (source === 'bomb' || source === 'burn') {
+        // Bombs and burn DoT deal damage but must never advance the prime
+        // combo (Task C bomb guard + W2 ∫ burn suppression).
       } else {
         if (!this.primeHitBy.has(playerRef)) {
           this.comboCount = 0;
@@ -159,7 +446,7 @@ export class Enemy {
       }
     }
 
-    if (this.type === 'shield' && this.shieldHp > 0) {
+    if (this.type === 'shield' && !ignoreShield && this.shieldHp > 0) {
       this.shieldHp -= dmg;
       if (this.shieldHp > 0) {
         playBlock();
@@ -174,8 +461,40 @@ export class Enemy {
       }
     }
 
-    if (this.type === 'imaginary' && this.phaseTimer > this.phaseInterval * 0.5) {
+    if (this.type === 'imaginary' && !ignoreShield && this.phaseTimer > this.phaseInterval * 0.5) {
       return false;
+    }
+
+    // Amicable pair damage law (W3): each hit deals half to the target and
+    // mirrors half of that at 50% to the partner (75% total across the pair)
+    // — unless the partner was itself hit within the last 2s (pairWindowT),
+    // in which case BOTH take full damage. Mirrored damage re-enters
+    // takeDamage with _inMirror set so it never mirrors again, and the 2s
+    // freshness window on both members resets on either being hit.
+    if (this.type === 'amicable' && !this._inMirror) {
+      const partner = this.pairPartner;
+      if (partner && !partner.dead && !this.griefed && !partner.griefed) {
+        const mutual = partner.pairWindowT > 0;
+        this.pairWindowT = 2;
+        partner.pairWindowT = 2;
+        if (mutual) {
+          // Both members hit inside the 2s window: full damage to both, and
+          // the mutual state is recorded for the 1.5× reward.
+          this.pairMutual = true;
+          partner.pairMutual = true;
+          partner._inMirror = true;
+          partner.takeDamage(dmg, playerRef, 'amicable');
+          partner._inMirror = false;
+        } else {
+          dmg = dmg * 0.5;
+          partner._inMirror = true;
+          partner.takeDamage(dmg * 0.5, playerRef, 'amicableMirror');
+          partner._inMirror = false;
+        }
+      } else {
+        // Griefed or partnerless: full damage, no mirror.
+        this.pairWindowT = 2;
+      }
     }
 
     if (this.type === 'tank' && this.ledgerStacks > 0) {
@@ -193,12 +512,31 @@ export class Enemy {
       }
     }
     this.hp -= dmg;
-    this.hitFlash = 0.3;
+    if (this.type === 'matrix') this._recordMatrixCellKills();
+    this.hitFlash = 0.15;
     this.flashTimer = 0.1;
     this.damageFlash = 0.08;
-    state.hitstop = 0.03;
+    this.subStamp = { text: (this.type === 'radix' ? '√−' : '−') + Math.floor(dmg), t: 0.25 };
+    this.hitSquash = 0.1;
+    state.hitstop = Math.max(state.hitstop || 0, 0.03);
 
-    if (this.origType === 'fraction' && this.hp <= this.maxHp * this.splitThreshold && this.hp > 0 && !this.fractionTriggered) {
+    // W8 INVERSE (Task A): f⁻¹ counter-retaliation — when a perfect-dodge
+    // COUNTER lands on it (source 'counter', tagged by katana-player.js
+    // executeCounter), it fires a 1.5×-the-counter-damage shockwave back at
+    // the player. Placed here, AFTER every mitigation layer above (shield /
+    // imaginary phase / prime / ledger / fracture), so a hit that never
+    // landed never retaliates. Exactly one retaliation per counter: the
+    // counter calls takeDamage with source 'counter' once per execution (the
+    // ∂ partial second hit keeps its default source), and the counter STILL
+    // kills it — retaliation is a consequence, not a negation. Fully
+    // deterministic: no rng.
+    if (this.type === 'inverse' && source === 'counter' && playerRef && typeof playerRef.takeDamage === 'function') {
+      playerRef.takeDamage(dmg * 1.5);
+      state.particles.push(new PulseRing(playerRef.x, playerRef.y, Math.max(80, this.size * 4), '#a44', 0));
+      state.floatingTexts.push(new FloatingText(playerRef.x, playerRef.y - playerRef.size - 20, 'f⁻¹ ×1.5', '#a44', 0.9, null, 14));
+    }
+
+    if (this.origType === 'fraction' && this.hp <= this.maxHp * this.splitThreshold && this.hp > 0 && !this.fractionTriggered && source !== 'bomb' && source !== 'burn') {
       this.fractionTriggered = true;
       const halfVal = Math.max(1, Math.floor(this.value / 2));
       for (let i = 0; i < this.splitCount; i++) {
@@ -206,7 +544,7 @@ export class Enemy {
         e.size *= 0.5;
         e.hp = Math.max(2, Math.floor(this.maxHp * 0.25));
         e.maxHp = e.hp;
-        state.enemies.push(e);
+        (state._spawnQueue ||= []).push(e);
       }
       state.floatingTexts.push(new FloatingText(this.x, this.y - 30, 'FRACTURE!', '#888', 0.8, null, 14));
     }
@@ -226,33 +564,97 @@ export class Enemy {
     ));
 
     playHit();
+    hooks.emit('hit', this, dmg);
     if (this.hp <= 0) {
-      this.die(playerRef);
+      this.die(playerRef, source);
     }
     return true;
   }
 
-  die(playerRef) {
+  // W8 matrix 3×3 (Task B) — pool-boundary cell model: the 9 cells are the
+  // shared HP pool cut into ninths. cell k (0-indexed, drawn top-left →
+  // bottom-right) dies when the pool has lost (k+1)/9 of maxHp, so one big
+  // hit can kill several cells at once. Each death is stamped with
+  // state.gameTime; die() reads the last-3 stamp span for DETERMINANT.
+  // The +1e-9 epsilon guards float division drift (maxHp - (maxHp - cellHp)
+  // is exact per Sterbenz, but k·cellHp products are rounded).
+  _recordMatrixCellKills() {
+    if (!Array.isArray(this.matrixCellKills)) this.matrixCellKills = [];
+    const cellHp = this.maxHp / 9;
+    const dead = Math.min(9, Math.floor(((this.maxHp - this.hp) / cellHp) + 1e-9));
+    while (this.matrixCellKills.length < dead) {
+      this.matrixCellKills.push(state.gameTime || 0);
+    }
+  }
+
+  die(playerRef, source) {
     if (this.dead) return;
     this.dead = true;
     playerRef = playerRef || state.player;
+
+    // W8 zero (Task B): killing a 0 curses the PLAYER's next 3 attacks at
+    // −50% (count consumed in takeDamage — see the hook above). The curse is
+    // the anti-kill cost: the 0 itself is HP 1, inert, and pays a normal
+    // value — you CAN kill it, you just shouldn't. Visible via floating
+    // cues: applied here on the player (0 CURSED), consumed per hit
+    // (0 CURSE −1), cleansed at 0 (0 CLEANSED). Draw-time, no rng.
+    if (this.origType === 'zero' && playerRef) {
+      playerRef.zeroCurse = ZERO_CURSE_COUNT;
+      state.floatingTexts.push(new FloatingText(
+        playerRef.x || this.x,
+        (playerRef.y || this.y) - (playerRef.size || 20) - 15,
+        '0 CURSED · next 3 attacks −50%', '#555', 1.5, null, 13
+      ));
+    }
+
+    // W8 matrix 3×3 (Task B): DETERMINANT — the last 3 cells died within the
+    // 0.8s window (stamps are in kill order, so kills[n-1] − kills[n-3] is
+    // the span of the final three). A killing blow that finishes 3+ cells at
+    // once is trivially inside the window — the burst-combo economy rewards
+    // finishing the matrix with a burst, never a slow chip.
+    this._matrixDeterminant = false;
+    if (this.origType === 'matrix') {
+      const kills = this.matrixCellKills || [];
+      const n = kills.length;
+      this._matrixDeterminant = n >= 3 && kills[n - 1] - kills[n - 3] <= MATRIX_DETERMINANT_WINDOW;
+      if (this._matrixDeterminant) {
+        state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, 'DETERMINANT', '#d4a017', 1.2, null, 20));
+      }
+    }
 
     const shakeVal = SHAKE_MAP[this.origType] || 1;
     state.screenShake = Math.min(this.value * 0.05 * shakeVal, 3);
     playKill(playerRef ? playerRef.value : 0);
 
+    // Amicable GRIEF (W3): if the partner is still alive it heals to 100%,
+    // gains +50% speed and +50% damage permanently, and is un-linked.
+    if (this.origType === 'amicable' && this.pairPartner) {
+      const partner = this.pairPartner;
+      if (!partner.dead && !partner.griefed) {
+        partner.griefed = true;
+        partner.pairPartner = null;
+        partner.pairWindowT = 0;
+        partner.hp = partner.maxHp;
+        partner.speed = partner.baseSpeed * 1.5;
+        partner.damage = Math.floor(partner.damage * 1.5);
+        state.floatingTexts.push(new FloatingText(partner.x, partner.y - partner.size - 15, '284 MOURNS', '#a55', 1.2, null, 14));
+      }
+    }
+
     if (this.origType === 'explosive') {
-      playExplosion();
+      this.explode();
     }
 
     if (this.origType === 'splitter' && this.value > 3) {
       const halfVal = Math.max(1, Math.floor(this.value / 2));
-      for (let i = 0; i < 2; i++) {
+      // splitCount − 1 children (2 baseline, 3 under the DIVISION theorem —
+      // the +1 fold-in lives in the constructor).
+      for (let i = 0; i < this.splitCount - 1; i++) {
         const e = new Enemy(halfVal, this.x + rand(-30, 30), this.y + rand(-30, 30), 'normal');
         e.size *= 0.65;
         e.hp = Math.max(3, Math.floor(e.hp * 0.6));
         e.maxHp = e.hp;
-        state.enemies.push(e);
+        (state._spawnQueue ||= []).push(e);
       }
       state.floatingTexts.push(new FloatingText(this.x, this.y - 30, 'SPLIT!', '#666', 0.8, null, 16));
     }
@@ -267,21 +669,44 @@ export class Enemy {
         e.splitGenerations = this.splitGenerations;
         e.hp = Math.max(4, Math.floor(this.maxHp * 0.4));
         e.maxHp = e.hp;
-        state.enemies.push(e);
+        (state._spawnQueue ||= []).push(e);
       }
       state.floatingTexts.push(new FloatingText(this.x, this.y - 30, '∞ ∞', '#555', 0.8, null, 16));
     }
 
-    if (this.origType === 'fraction' && this.fractionTriggered === undefined) {
+    if (this.origType === 'fraction' && this.fractionTriggered === undefined && source !== 'bomb' && source !== 'burn') {
       this.fractionTriggered = true;
       const halfVal = Math.max(1, Math.floor(this.value / 2));
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < this.splitCount; i++) {
         const e = new Enemy(halfVal, this.x + rand(-20, 20), this.y + rand(-20, 20), 'normal');
         e.size *= 0.55;
         e.hp = Math.max(2, Math.floor(e.maxHp * 0.3));
         e.maxHp = e.hp;
-        state.enemies.push(e);
+        (state._spawnQueue ||= []).push(e);
       }
+    }
+
+    // ∅ Canceller death pulse (W3): a 130px pulse cuts 30% of the current HP
+    // from every live enemy inside (snapshot for the AoE, 0 player damage)
+    // and converts the cut into value via each target's own value/maxHp
+    // ratio, added to this payout. Pulse-killed enemies pay their own death
+    // rewards normally (intended double-dip). The expanding pulse visual is
+    // drawn in draw() via this.cancelPulse.
+    if (this.origType === 'canceller') {
+      this.cancelPulse = 0.3;
+      let cancelValue = 0;
+      for (const e of [...state.enemies]) {
+        if (e === this || e.dead) continue;
+        if (Math.hypot(e.x - this.x, e.y - this.y) > this.cancelPulseRadius) continue;
+        const cut = Math.max(1, Math.floor(e.hp * this.cancelPulseCut));
+        if (cut <= 0) continue;
+        e.hp -= cut;
+        cancelValue += Math.floor(cut * (e.value / e.maxHp));
+        if (e.hp <= 0) {
+          e.die(playerRef, 'cancel');
+        }
+      }
+      this._cancelValue = cancelValue;
     }
 
     if (this.anomaly === 'recursive') {
@@ -290,7 +715,7 @@ export class Enemy {
       e.size *= 0.65;
       e.hp = Math.max(3, Math.floor(e.hp * 0.5));
       e.maxHp = e.hp;
-      state.enemies.push(e);
+      (state._spawnQueue ||= []).push(e);
     }
 
     if (!state.fragmentsPickedUp) state.fragmentsPickedUp = [];
@@ -305,15 +730,46 @@ export class Enemy {
 
     let absorbed = state.comboMilestones.has(10) ? Math.floor(this.value * 2) : this.value;
     if (playerRef.charCfg && playerRef.charCfg.absorbMult) absorbed = Math.floor(absorbed * playerRef.charCfg.absorbMult);
+    // W2 ÷: an enemy dying while Divide & Conquer is active pays out 1.25× —
+    // the bonus lands on the absorb (value/maxHp) and the score line alike.
+    if (this.divisorTimer > 0) absorbed = Math.floor(absorbed * 1.25);
+    // W3 per-type reward modifiers (Task A):
+    //  - radix (√): 0.8× value
+    //  - phi (φ) / pi (π): 1.2× value
+    //  - amicable (220/284): 1.5× each if killed inside the 2s mutual window,
+    //    0.5× if the pair was broken (grief kill)
+    if (this.origType === 'radix') absorbed = Math.floor(absorbed * 0.8);
+    if (this.origType === 'phi' || this.origType === 'pi') absorbed = Math.floor(absorbed * 1.2);
+    if (this.origType === 'amicable') {
+      if (this.pairMutual) {
+        // Killed inside the mutual 2s window (both members hit together):
+        // 1.5× each — checked BEFORE grief, so a near-simultaneous double
+        // kill still pays out the mutual bonus on both members.
+        absorbed = Math.floor(absorbed * 1.5);
+      } else if (this.griefed) {
+        // The pair was broken: the survivor pays 0.5×.
+        absorbed = Math.floor(absorbed * 0.5);
+      }
+    }
+    // ∅ Canceller (W3): 30% of each canceled enemy's hp-value joins the payout.
+    if (this._cancelValue) absorbed = Math.floor(absorbed + this._cancelValue);
+    // W8 matrix (Task B): the DETERMINANT burst-combo pays ×3 on the death
+    // value (flag computed at the top of die()).
+    if (this._matrixDeterminant) absorbed = Math.floor(absorbed * 3);
     playerRef.value += absorbed;
     playerRef.maxHp += absorbed * 0.1;
     if (playerRef.lifestealPct > 0) {
       playerRef.hp = Math.min(playerRef.maxHp, playerRef.hp + playerRef.maxHp * playerRef.lifestealPct);
     }
-    state.score += absorbed * 10;
+    // W3 Task E contract: score grants honor state.scoreMult (1.5× during
+    // DIVISION EVENT) — enemy.js reads it here at its only score grant site.
+    state.score += Math.floor(absorbed * 10 * (state.scoreMult || 1));
     state.kills++;
     state.combo++;
     state.comboTimer = Math.max(state.comboTimer, 2);
+
+    hooks.emit('kill', this);
+    state.particles.push(new NumberCascade(this.x, this.y, this.value, '#e44'));
 
     if (this.anomaly) {
       // Bounded anomaly kill feedback: no full-screen flash, 50ms hitstop tick,
@@ -398,32 +854,52 @@ export class Enemy {
     playerRef.hp = Math.min(playerRef.maxHp, playerRef.hp + 0.5);
     playerRef.killCounter++;
 
-    if (rng() < 0.15) {
-      state.pickups.push(new Pickup(
-        this.x + rand(-30, 30), this.y + rand(-30, 30),
-        rng() < 0.5 ? 'hp' : 'value'
-      ));
-    }
-    if (rng() < 0.1) {
-      state.pickups.push(new Pickup(
-        this.x + rand(-10, 10), this.y + rand(-10, 10),
-        'medkit'
-      ));
-    }
-    if (rng() < 0.05) {
-      state.powerups.push(new Powerup(
-        this.x + rand(-20, 20), this.y + rand(-20, 20),
-        ['dmg', 'speed', 'shield'][randInt(0, 2)]
-      ));
+    // W4 theorems: ZERO PICKUPS gates every pickup/powerup drop roll below;
+    // UNDERFLOW replaces the whole roll table with a guaranteed value pickup
+    // worth exactly what the kill granted (absorbed). An empty theorems array
+    // keeps the seeded roll sequence byte-identical. (The ledger-fragment
+    // drop above is lore, not a pickup — it is unaffected by both theorems.)
+    const underflowTheo = (state.theorems || []).includes('underflow');
+    const zeroPickupsTheo = (state.theorems || []).includes('zeroPickups');
+    if (underflowTheo) {
+      const pk = new Pickup(this.x + rand(-30, 30), this.y + rand(-30, 30), 'value');
+      pk.value = absorbed;
+      state.pickups.push(pk);
+    } else if (state.eventType !== 'primeLockdown' && !zeroPickupsTheo) {
+      if (rng() < 0.15) {
+        // W5 ZERO-SUM (Task B): wave ≥ 51 — the value branch is dead; the
+        // kill drop becomes an hp pickup (value leaves the arena — matches
+        // the endWave gate in wave.js). The underflow theorem above is
+        // deliberately untouched: an active player choice, not a drop roll.
+        const dropType = state.wave >= 51 ? 'hp' : (rng() < 0.5 ? 'hp' : 'value');
+        state.pickups.push(new Pickup(
+          this.x + rand(-30, 30), this.y + rand(-30, 30),
+          dropType
+        ));
+      }
+      if (rng() < 0.1) {
+        state.pickups.push(new Pickup(
+          this.x + rand(-10, 10), this.y + rand(-10, 10),
+          'medkit'
+        ));
+      }
+      if (rng() < 0.05) {
+        state.powerups.push(new Powerup(
+          this.x + rand(-20, 20), this.y + rand(-20, 20),
+          rollPowerupType()
+        ));
+      }
     }
 
     this.dissolveTimer = 0.4;
   }
 
   explode() {
-    if (this.dead) return;
+    if (this._exploded) return;
+    this._exploded = true;
     this.dead = true;
     this.dissolveTimer = 0;
+    playExplosion();
     const range = 160;
     const player = state.player;
     if (player && Math.hypot(player.x - this.x, player.y - this.y) < range + player.size * 0.5) {
@@ -447,19 +923,47 @@ export class Enemy {
     if (this.dissolveTimer > 0) {
       this.dissolveTimer -= dt;
       if (this.dissolveTimer <= 0) this.dissolveTimer = 0;
+      if (this.cancelPulse > 0) this.cancelPulse -= dt;
       return true;
     }
+    const canMove = this.hitFlash <= 0 && this.slowTimer <= 0;
     this.hitFlash = Math.max(0, this.hitFlash - dt);
+    // W3 √ Root Reel stagger (slowTimer): the reel sets it to 0.4; consumed
+    // here — while > 0 the enemy is movement-locked (canMove false above),
+    // matching the hitFlash stagger pattern.
+    if (this.slowTimer > 0) {
+      this.slowTimer = Math.max(0, this.slowTimer - dt);
+    }
     if (this.flashTimer > 0) this.flashTimer -= dt;
     if (this.spawnTimer > 0) this.spawnTimer -= dt;
     if (this.damageFlash > 0) this.damageFlash -= dt;
+    if (this.subStamp) {
+      this.subStamp.t -= dt;
+      if (this.subStamp.t <= 0) this.subStamp = null;
+    }
+    if (this.hitSquash > 0) {
+      this.hitSquash -= dt;
+      if (this.hitSquash <= 0) this.hitSquash = 0;
+    }
     this.wobble += dt * 2;
     this.contactCd = Math.max(0, (this.contactCd || 0) - dt);
-    this.approachTimer += dt;
+    if (this.divisorTimer > 0) {
+      this.divisorTimer -= dt;
+      if (this.divisorTimer <= 0) this.divisorTimer = 0;
+    }
+    if (this.type === 'tank') {
+      this.lastHitTimer -= dt;
+      if (this.lastHitTimer <= 0) {
+        this.lastHitTimer = 6;
+        if (this.ledgerStacks > 0) this.ledgerStacks--;
+      }
+    }
 
     const wobbleAmp = this.type === 'shooter' || this.type === 'tank' ? 0.1 : 0.2;
-    this.x += Math.sin(this.wobble) * wobbleAmp * dt * 60;
-    this.y += Math.cos(this.wobble * 0.7) * wobbleAmp * dt * 60;
+    if (canMove) {
+      this.x += Math.sin(this.wobble) * wobbleAmp * dt * 60;
+      this.y += Math.cos(this.wobble * 0.7) * wobbleAmp * dt * 60;
+    }
 
     const player = state.player;
     if (!player) return true;
@@ -467,20 +971,21 @@ export class Enemy {
     const dy = player.y - this.y;
     const d = Math.hypot(dx, dy);
 
-    const _origSpd = this.speed;
-    if (this.slowTimer > 0) { this.slowTimer -= dt; this.speed = _origSpd * (this.slowFactor || 0.5); }
-
     this.useSkills(dt, player, d);
 
     if (this.type === 'shooter') {
       this.shootTimer -= dt;
       if (d > 0) {
         if (d > this.preferredDist) {
-          this.x += (dx / d) * this.speed * 0.8 * dt * 60;
-          this.y += (dy / d) * this.speed * 0.8 * dt * 60;
+          if (canMove) {
+            this.x += (dx / d) * this.speed * 0.8 * dt * 60;
+            this.y += (dy / d) * this.speed * 0.8 * dt * 60;
+          }
         } else if (d < this.preferredDist * 0.5) {
-          this.x -= (dx / d) * this.speed * 0.6 * dt * 60;
-          this.y -= (dy / d) * this.speed * 0.6 * dt * 60;
+          if (canMove) {
+            this.x -= (dx / d) * this.speed * 0.6 * dt * 60;
+            this.y -= (dy / d) * this.speed * 0.6 * dt * 60;
+          }
         }
         this.angle = Math.atan2(dy, dx);
       }
@@ -495,7 +1000,7 @@ export class Enemy {
         }
       }
     } else if (this.type === 'negative') {
-      if (d < this.drainRadius && player.value > 0) {
+      if (d < this.drainRadius && player.value > 0 && !(player.invincible > 0)) {
         const drainAmt = this.drainRate * dt;
         player.value = Math.max(0, player.value - drainAmt);
         state.score = Math.max(0, state.score - drainAmt * 5);
@@ -518,7 +1023,7 @@ export class Enemy {
       if (this.phaseTimer <= 0) {
         this.phaseTimer = this.phaseInterval;
       }
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
@@ -530,7 +1035,7 @@ export class Enemy {
         this.comboCount = 0;
         this.primeHitBy = new Set();
       }
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
@@ -548,13 +1053,13 @@ export class Enemy {
           state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `×${this.growthFactor.toFixed(2)}`, '#888', 0.8, null, 14));
         }
       }
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.3;
     } else if (this.type === 'infinity') {
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
@@ -586,13 +1091,17 @@ export class Enemy {
         const dd = Math.hypot(ddx, ddy);
         const step = this.dashSpeed * dt * 60;
         if (dd <= step) {
-          this.x = this.dashTargetX;
-          this.y = this.dashTargetY;
-          this.dashing = false;
-          this.dashTimer = rand(3, 5);
+          if (canMove) {
+            this.x = this.dashTargetX;
+            this.y = this.dashTargetY;
+            this.dashing = false;
+            this.dashTimer = rand(3, 5);
+          }
         } else {
-          this.x += (ddx / dd) * step;
-          this.y += (ddy / dd) * step;
+          if (canMove) {
+            this.x += (ddx / dd) * step;
+            this.y += (ddy / dd) * step;
+          }
         }
         this.angle += dt * 0.5;
       } else {
@@ -600,18 +1109,327 @@ export class Enemy {
           this.dashTimer = rand(3, 5);
           this.dashWindup = 0.6;
         }
-        if (d > 0) {
+        if (d > 0 && canMove) {
           this.x += (dx / d) * this.speed * dt * 60;
           this.y += (dy / d) * this.speed * dt * 60;
         }
       }
+    } else if (this.type === 'factorial') {
+      // n! growth clock: every 2.5s value ×= tickCount (1→2→3→…), size
+      // ×1.15, speed ×1.03 (cap 1.6× base), and HP refills to a maxHp
+      // recomputed from the new value via the constructor formula. Fully
+      // deterministic — growth consumes no rng.
+      this.factorialTimer -= dt;
+      this.factRingAngle += dt * 2;
+      if (this.factorialTimer <= 0) {
+        this.factorialTimer = 2.5;
+        this.factTicks++;
+        this.value *= this.factorialTick;
+        this.factorialTick++;
+        this.size *= 1.15;
+        this.speed = Math.min(this.speed * 1.03, this.baseSpeed * 1.6);
+        const fdef = ENEMY_TYPES.find((t) => t.id === 'factorial');
+        let nhp = this.value * fdef.hpMult + fdef.hpFlat;
+        if (this._class !== 'fodder') {
+          nhp = Math.floor(nhp * getHpMult());
+          if (this.anomaly) nhp = Math.floor(nhp * 1.3);
+        }
+        this.maxHp = Math.floor(nhp * 3);
+        this.hp = this.maxHp;
+        state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `${this.factTicks}!`, '#888', 0.8, null, 14));
+      }
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'amicable') {
+      // Mirrored orbit homing: both members circle their shared midpoint at
+      // 70px (180° phase-shifted by construction) while the midpoint homes
+      // toward the player. Exactly one member (_pairLead, assigned when the
+      // link is normalized) applies the pair motion per frame so the pair
+      // never double-steps; the other only advances its own timers/contact.
+      this.pairWindowT = Math.max(0, this.pairWindowT - dt);
+      if (this.pairWindowT <= 0) this.pairMutual = false;
+      const partner = this.pairPartner;
+      if (partner && !partner.dead && !this.griefed && !partner.griefed) {
+        if (partner.pairPartner !== this) {
+          partner.pairPartner = this; // self-heal link
+          this._pairLead = true;
+          partner._pairLead = false;
+        } else if (!this._pairLead && !partner._pairLead) {
+          this._pairLead = true;
+        }
+        const lead = this._pairLead;
+        if (lead && canMove) {
+          const midX = (this.x + partner.x) / 2;
+          const midY = (this.y + partner.y) / 2;
+          let tX = midX, tY = midY;
+          if (d > 0) {
+            tX += (dx / d) * this.speed * dt * 60;
+            tY += (dy / d) * this.speed * dt * 60;
+          }
+          // The orbit offset is measured from the ORIGINAL midpoint (the
+          // homing is a pure translation of the pair) and rotated by ω·dt,
+          // then renormalized to the orbit radius — so the rotation rate is
+          // exactly orbitSpeed rad/s and homing never skews the angle.
+          const ox = partner.x - midX;
+          const oy = partner.y - midY;
+          const c = Math.cos(this.orbitSpeed * dt);
+          const s = Math.sin(this.orbitSpeed * dt);
+          const rx = ox * c - oy * s;
+          const ry = ox * s + oy * c;
+          const rd = Math.hypot(rx, ry) || 1;
+          const nx = (rx / rd) * this.orbitRadius;
+          const ny = (ry / rd) * this.orbitRadius;
+          this.x = tX - nx;
+          this.y = tY - ny;
+          partner.x = tX + nx;
+          partner.y = tY + ny;
+        }
+      } else {
+        // Griefed or partnerless: standard homing at (possibly boosted) speed.
+        if (d > 0 && canMove) {
+          this.x += (dx / d) * this.speed * dt * 60;
+          this.y += (dy / d) * this.speed * dt * 60;
+        }
+        this.angle += dt * 0.5;
+      }
+    } else if (this.type === 'lim') {
+      // Converger: fires a homing EnemyProjectile every 2.2s (max 1 alive —
+      // the timer only counts down while no shot is flying). Each consecutive
+      // shot turns 35% faster; after 5 shots the 6th is a guaranteed lock-on
+      // (turnRate 25 + reticle, Task C contract). ANY damage resets the
+      // convergence (takeDamage hook).
+      if (this.limShot && (!state.projectiles.includes(this.limShot) || !this.limShot.alive)) {
+        this.limShot = null;
+      }
+      if (!this.limShot) this.limTimer -= dt;
+      if (this.limTimer <= 0 && !this.limShot && d < 600) {
+        const angle = Math.atan2(dy, dx);
+        const guaranteed = this.limShots >= 5;
+        const turnRate = guaranteed ? 25 : 1.5 * Math.pow(1.35, this.limShots);
+        this.limShot = new EnemyProjectile(this.x, this.y, angle, this.value, { turnRate, guaranteed });
+        state.projectiles.push(this.limShot);
+        this.limShots++;
+        this.limTimer = 2.2;
+      }
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.5;
+    } else if (this.type === 'phi') {
+      // Golden regen: 6%/s while unhit, 9%/s below half HP; any hit pauses
+      // the regen for 3s (regenTimer). The spiral telegraph rotates only
+      // while regenerating.
+      this.regenTimer = Math.max(0, this.regenTimer - dt);
+      if (this.regenTimer <= 0) {
+        const low = this.hp < this.maxHp * 0.5;
+        const rate = (low ? 0.09 : 0.06) * dt;
+        if (this.hp < this.maxHp) {
+          this.hp = Math.min(this.maxHp, this.hp + this.maxHp * rate);
+        }
+        this.phiSpiralAngle += dt * 2.5;
+      }
+      const speed = this.hp < this.maxHp * 0.5 ? this.speed * 1.15 : this.speed;
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * speed * dt * 60;
+        this.y += (dy / d) * speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'pi') {
+      // Ring emitter: expanding shockwave rings (40→500px over 2.3s), max 3
+      // alive. A ring damages the player once when its leading edge crosses
+      // them (0.5× damage, phaseIntangible respected); rings pass through
+      // enemies and each other. 0.4s telegraph before each emission.
+      for (const ring of this.rings) {
+        const prevR = ring.r;
+        ring.t += dt;
+        ring.r = this.ringStartR + (ring.t / this.ringLife) * (this.ringMaxR - this.ringStartR);
+        if (!ring.hitPlayer && player &&
+            !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
+          const dRing = Math.hypot(player.x - this.x, player.y - this.y);
+          if (dRing <= ring.r && dRing > prevR - 1) {
+            ring.hitPlayer = true;
+            player.takeDamage(this.damage * 0.5);
+          }
+        }
+      }
+      this.rings = this.rings.filter((r) => r.t < this.ringLife);
+      this.ringTimer -= dt;
+      if (this.ringTimer <= 0) {
+        if (this.rings.length < this.ringMaxAlive) {
+          this.rings.push({ r: this.ringStartR, t: 0, hitPlayer: false });
+          this.ringTimer = 3.0;
+        } else {
+          this.ringTimer = 0.1; // ring slots full — retry shortly
+        }
+      }
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'canceller') {
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'summation') {
+      // Σ Merger: every 5s a 1.0s telegraph (glyph + dashed chain), then the
+      // nearest non-Σ enemy within 300px is absorbed (dies silently; the Σ
+      // gains its value + HP, +0.5× its size, +5% speed cap 1.5× base).
+      // Damage during the telegraph — or the target dying — cancels and
+      // stuns the Σ for 1s. No target in range: pull the player 40px + fire
+      // a 3-shot fan.
+      if (this.sumState === 'stunned') {
+        this.sumStunTimer -= dt;
+        if (this.sumStunTimer <= 0) this.sumState = 'idle';
+      } else if (this.sumState === 'windup') {
+        this.sumWindup -= dt;
+        if (this.sumTarget && (this.sumTarget.dead || !state.enemies.includes(this.sumTarget))) {
+          this.sumState = 'stunned';
+          this.sumStunTimer = 1;
+          this.sumTarget = null;
+          this.sumTimer = this.sumInterval;
+        } else if (this.sumWindup <= 0) {
+          const target = this.sumTarget;
+          if (target && !target.dead) {
+            target.dead = true;
+            target.dissolveTimer = 0.4;
+            this.value += target.value;
+            this.maxHp += target.hp;
+            this.hp += target.hp;
+            this.size += target.size * 0.5;
+            this.speed = Math.min(this.speed * 1.05, this.baseSpeed * 1.5);
+            state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `Σ ${target.value}`, '#888', 0.9, null, 14));
+          }
+          this.sumTarget = null;
+          this.sumState = 'idle';
+          this.sumTimer = this.sumInterval;
+        }
+      } else {
+        this.sumTimer -= dt;
+        if (this.sumTimer <= 0) {
+          let best = null;
+          let bestD = this.sumRange;
+          for (const e of state.enemies) {
+            if (e === this || e.dead) continue;
+            if (e.type === 'summation') continue;
+            const dd = Math.hypot(e.x - this.x, e.y - this.y);
+            if (dd < bestD) { bestD = dd; best = e; }
+          }
+          if (best) {
+            this.sumState = 'windup';
+            this.sumWindup = this.sumWindupTime;
+            this.sumTarget = best;
+          } else {
+            // No target: pull the player 40px (skipped while i-phasing) and
+            // fire a 3-projectile fan.
+            if (player && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
+              const pd = Math.hypot(player.x - this.x, player.y - this.y);
+              if (pd > 1) {
+                player.x += ((this.x - player.x) / pd) * 40;
+                player.y += ((this.y - player.y) / pd) * 40;
+              }
+            }
+            const baseA = Math.atan2(dy, dx);
+            for (let i = -1; i <= 1; i++) {
+              state.projectiles.push(new EnemyProjectile(this.x, this.y, baseA + i * 0.25, this.value));
+            }
+            this.sumTimer = this.sumInterval;
+          }
+        }
+      }
+      if (this.sumState !== 'stunned' && d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'inverse') {
+      // f⁻¹ (W8): standard homing — the counter-retaliation lives in
+      // takeDamage (source 'counter'). Deterministic: no rng.
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'denominator') {
+      // p/q (W8): the 1.5s stationary-player timer fills while the player's
+      // position is unchanged; on completion the enemy gains +200% speed and
+      // +50% damage and spawns ONE fodder (via _spawnQueue) — once per
+      // activation. ANY player movement clears the buff and restarts the
+      // timer, so re-idling can activate it again. Fully deterministic: no
+      // rng beyond the fodder spawn itself. The idle accumulation runs
+      // BEFORE the movement check so the movement frame ends at 0.
+      if (player) {
+        if (!this.denActive) this.denIdleTimer += dt;
+        if (this.denLastPX !== player.x || this.denLastPY !== player.y) {
+          this.denLastPX = player.x;
+          this.denLastPY = player.y;
+          this.denIdleTimer = 0;
+          if (this.denActive) {
+            this.denActive = false;
+            this.speed = this.baseSpeed;
+            this.damage = this.baseDamage;
+          }
+        }
+        if (!this.denActive && this.denIdleTimer >= 1.5) {
+          this.denIdleTimer = 0;
+          this.denActive = true;
+          this.speed = this.baseSpeed * 3;
+          this.damage = Math.floor(this.baseDamage * 1.5);
+          const fodder = new Enemy(1, this.x + rand(-30, 30), this.y + rand(-30, 30), 'fast');
+          fodder.size = 14;
+          fodder.hp = 1;
+          fodder.maxHp = 1;
+          fodder.displayNumber = String(this.value % 10 + 1);
+          (state._spawnQueue ||= []).push(fodder);
+          state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, 'p/q ↑', '#888', 0.8, null, 14));
+        }
+      }
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'mirror') {
+      // e (W8): the economy bites back — every 6s (state.gameTime boundary,
+      // fully deterministic) its value becomes the player's effective value
+      // and its HP/damage re-scale from value via the constructor formula
+      // (the factorial recompute pattern: class hpMult fold, anomaly fold,
+      // then the ×3 triple-HP pool). Speed/size stay constructor-time.
+      if (player) {
+        const mtick = Math.floor(state.gameTime / 6);
+        if (mtick !== this.mirrorTick) {
+          this.mirrorTick = mtick;
+          const mdef = ENEMY_TYPES.find((t) => t.id === 'mirror');
+          this.value = Math.floor(effectiveValue(player.value));
+          let nhp = this.value * mdef.hpMult + mdef.hpFlat;
+          if (this._class !== 'fodder') {
+            nhp = Math.floor(nhp * getHpMult());
+            if (this.anomaly) nhp = Math.floor(nhp * 1.3);
+          }
+          this.maxHp = Math.floor(nhp * 3);
+          this.hp = this.maxHp;
+          this.damage = Math.floor((3 + this.value * 1.2) * 5 * (this._class !== 'fodder' ? getDamageMult() : 1));
+          state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `e = ${this.value}`, '#888', 0.8, null, 14));
+        }
+      }
+      if (d > 0 && canMove) {
+        this.x += (dx / d) * this.speed * dt * 60;
+        this.y += (dy / d) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.3;
     } else if (this.type === 'bomber') {
       this.bombTimer -= dt;
       if (this.bombTimer <= 0) {
         this.bombTimer = rand(4, 6);
         state.projectiles.push(new BombProjectile(this.x, this.y, this.value));
       }
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
@@ -624,7 +1442,7 @@ export class Enemy {
         const targetY = player.y + rand(-100, 100);
         state.projectiles.push(new BlackHoleZone(clamp(targetX, 30, W - 30), clamp(targetY, 30, H - 30), this.value));
       }
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
@@ -664,7 +1482,7 @@ export class Enemy {
     } else if (this.type === 'kMelee') {
       this.meleeCooldown -= dt;
       if (this.meleeTimer > 0) this.meleeTimer -= dt;
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
@@ -684,49 +1502,133 @@ export class Enemy {
       this.shootTimer -= dt;
       if (d > 0) {
         if (d > this.preferredDist) {
-          this.x += (dx / d) * this.speed * 0.8 * dt * 60;
-          this.y += (dy / d) * this.speed * 0.8 * dt * 60;
+          if (canMove) {
+            this.x += (dx / d) * this.speed * 0.8 * dt * 60;
+            this.y += (dy / d) * this.speed * 0.8 * dt * 60;
+          }
         } else if (d < this.preferredDist * 0.5) {
-          this.x -= (dx / d) * this.speed * 0.6 * dt * 60;
-          this.y -= (dy / d) * this.speed * 0.6 * dt * 60;
+          if (canMove) {
+            this.x -= (dx / d) * this.speed * 0.6 * dt * 60;
+            this.y -= (dy / d) * this.speed * 0.6 * dt * 60;
+          }
         }
         this.angle = Math.atan2(dy, dx);
       }
       if (this.shootTimer <= 0 && d < 500) {
         const angle = Math.atan2(player.y - this.y, player.x - this.x);
         state.projectiles.push(new EnemyProjectile(this.x, this.y, angle, this.value));
-        this.shootTimer = this.shootInterval || 1.8;
+        this.shootTimer = (this.shootInterval || 1.0) + rand(0, this.shootIntervalRand || 1.0);
       }
       this.angle += dt * 0.3;
     } else if (this.type === 'explosive') {
-      this.fuseTimer -= dt;
-      if (this.fuseTimer <= 0) {
-        this.explode();
-        return true;
+      if (this.ticking) {
+        this.fuseTimer -= dt;
+        if (this.fuseTimer <= 0) {
+          this.explode();
+          return true;
+        }
+      } else if (d < EXPLOSIVE_AGGRO) {
+        this.ticking = true;
       }
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.5;
+    } else if (this.type === 'vector') {
+      // î orbit: position is a pure function of the player + orbitAngle, so
+      // the radius stays exactly 140px even while the player moves (the
+      // anti-stationary geometry). Constant angular speed — no rng.
+      if (!this.vectorOrbitInit) {
+        this.vectorOrbitInit = true;
+        this.orbitAngle = Math.atan2(this.y - player.y, this.x - player.x);
+      }
+      this.orbitAngle += this.orbitSpeed * dt;
+      this.x = player.x + Math.cos(this.orbitAngle) * this.orbitRadius;
+      this.y = player.y + Math.sin(this.orbitAngle) * this.orbitRadius;
+      // Tangential shots: perpendicular to the radius — the orbit tangent is
+      // (cos(a+π/2), sin(a+π/2)) = (−sin a, cos a), i.e. the direction of
+      // motion. Fixed interval, fully deterministic.
+      this.vectorShotTimer -= dt;
+      if (this.vectorShotTimer <= 0) {
+        this.vectorShotTimer = this.vectorShotInterval + rand(0, this.vectorShotRand);
+        state.projectiles.push(new EnemyProjectile(this.x, this.y, this.orbitAngle + Math.PI / 2, this.value));
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'plotter') {
+      // f(x) sine path: x = baseX + amp·sin(k·t), y = baseY + speed·t. Fully
+      // deterministic (self-timer, no rng, no hitstun gating — the position
+      // is a pure function of time).
+      this.plotT += dt;
+      this.x = this.plotBaseX + this.plotAmp * Math.sin(this.plotK * this.plotT);
+      this.y = this.plotBaseY + this.plotSpeed * this.plotT;
+      const moved = Math.hypot(this.x - this.plotPrevX, this.y - this.plotPrevY);
+      this.plotPrevX = this.x;
+      this.plotPrevY = this.y;
+      // Trail: one cell per trailSpacing px travelled; cells live ~1s.
+      this.plotTrailAccum += moved;
+      while (this.plotTrailAccum >= this.plotTrailSpacing) {
+        this.plotTrailAccum -= this.plotTrailSpacing;
+        this.plotTrail.push({ x: this.x, y: this.y, t: this.plotTrailLife });
+      }
+      for (const cell of this.plotTrail) cell.t -= dt;
+      this.plotTrail = this.plotTrail.filter((c) => c.t > 0);
+      // Trail damage: a per-frame distance check against the player (NOT new
+      // enemy entities — the trail never touches state.enemies/_spawnQueue).
+      // Phase gate respected: epsilon is the ONLY phasing exception.
+      if (player && this.contactCd <= 0 &&
+          !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
+        for (const cell of this.plotTrail) {
+          if (Math.hypot(player.x - cell.x, player.y - cell.y) < this.plotTrailRadius + player.size * 0.5) {
+            player.takeDamage(this.damage * 0.2);
+            this.contactCd = 0.5;
+            break;
+          }
+        }
+      }
+      this.angle += dt * 0.3;
+    } else if (this.type === 'tangent') {
+      // Slow homing (same pattern as the standard homing branches): toward
+      // the ½ clone while char 'h' and the clone is alive, else the player.
+      // The clone lives on state.clone (Clone instance with x/y/hp).
+      const clone = state.clone;
+      let tx = player.x, ty = player.y;
+      if (state.selectedChar === 'h' && clone && clone.hp > 0) {
+        tx = clone.x;
+        ty = clone.y;
+      }
+      const tdx = tx - this.x;
+      const tdy = ty - this.y;
+      const td = Math.hypot(tdx, tdy);
+      if (td > 0 && canMove) {
+        this.x += (tdx / td) * this.speed * dt * 60;
+        this.y += (tdy / td) * this.speed * dt * 60;
+      }
+      this.angle += dt * 0.5;
     } else {
-      if (d > 0) {
+      if (d > 0 && canMove) {
         this.x += (dx / d) * this.speed * dt * 60;
         this.y += (dy / d) * this.speed * dt * 60;
       }
       this.angle += dt * 0.5;
     }
 
-    this.x = clamp(this.x, -20, W + 20);
-    this.y = clamp(this.y, -20, H + 20);
+    // W8 Task C: vector (orbit) and plotter (sine path) set their position
+    // absolutely from their movement law — clamping would break the
+    // radius/path invariant for a frame, so they skip it.
+    if (this.type !== 'vector' && this.type !== 'plotter') {
+      this.x = clamp(this.x, -20, W + 20);
+      this.y = clamp(this.y, -20, H + 20);
+    }
 
-    // Edge redirect: if at clamped edge, nudge toward player
+    // Edge redirect: if at clamped edge, nudge toward player. vector/plotter
+    // skip it — their positions are movement-law owned.
     if (player) {
       if ((this.x <= -15 || this.x >= W + 15) || (this.y <= -15 || this.y >= H + 15)) {
         const pdx = player.x - this.x;
         const pdy = player.y - this.y;
         const pd = Math.hypot(pdx, pdy);
-        if (pd > 0) {
+        if (pd > 0 && canMove && this.type !== 'vector' && this.type !== 'plotter') {
           this.x += (pdx / pd) * this.speed * 0.5 * dt * 60;
           this.y += (pdy / pd) * this.speed * 0.5 * dt * 60;
         }
@@ -734,9 +1636,17 @@ export class Enemy {
     }
 
     const finalD = Math.hypot(player.x - this.x, player.y - this.y);
-    if (finalD < this.size * 0.5 + player.size * 0.5 && this.contactCd <= 0) {
-      if (!(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-        player.takeDamage(this.damage * 0.3);
+    // W8 zero (Task B): contact is inert — the 0 drifts through you harmlessly.
+    if (finalD < this.size * 0.5 + player.size * 0.5 && this.contactCd <= 0 && this.type !== 'zero') {
+      // W8 ε EPSILON (Task C): the FIRST deliberate phasing exception — its
+      // contact pierces phaseIntangible, so i-char phasing/phase-dash
+      // pass-through does NOT protect from it. Every other enemy keeps
+      // respecting the gate (the phaseGate check is untouched for them).
+      const phaseGate = !(player.charCfg && player.charCfg.phasing && player.phaseIntangible);
+      if (phaseGate || this.type === 'epsilon') {
+        // Radix (√) contact deals 0.25× (per-hit shaping already weakens
+        // incoming damage; its own touch is also dampened).
+        player.takeDamage(this.damage * (this.type === 'radix' ? 0.25 : 0.3));
         if (this.type === 'negative') {
           player.ledgerDeficit = 3.0;
         }
@@ -744,7 +1654,6 @@ export class Enemy {
       }
     }
 
-    this.speed = _origSpd;
     return true;
   }
 
@@ -754,18 +1663,20 @@ export class Enemy {
 
     if (this.type === 'normal') {
       this.skillTimer = rand(4, 7);
-      const count = rng() < 0.5 ? 1 : 2;
-      for (let i = 0; i < count; i++) {
-        const fx = this.x + rand(-40, 40);
-        const fy = this.y + rand(-40, 40);
-        const fodder = new Enemy(1, fx, fy, 'fast');
-        fodder.size = 14;
-        fodder.hp = 1;
-        fodder.maxHp = 1;
-        fodder.displayNumber = String(this.value % 10 + 1);
-        state.enemies.push(fodder);
+      if (state.enemies.length < MAX_ENEMIES_HARD_CAP) {
+        const count = rng() < 0.5 ? 1 : 2;
+        for (let i = 0; i < count; i++) {
+          const fx = this.x + rand(-40, 40);
+          const fy = this.y + rand(-40, 40);
+          const fodder = new Enemy(1, fx, fy, 'fast');
+          fodder.size = 14;
+          fodder.hp = 1;
+          fodder.maxHp = 1;
+          fodder.displayNumber = String(this.value % 10 + 1);
+          (state._spawnQueue ||= []).push(fodder);
+        }
+        state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '+1', '#888', 0.6, null, 12));
       }
-      state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, '+1', '#888', 0.6, null, 12));
     }
 
     if (this.type === 'tank') {
@@ -783,6 +1694,45 @@ export class Enemy {
   draw() {
     if (this.dead && this.dissolveTimer <= 0) return;
     ctx.save();
+
+    // Amicable tether (W3): faint dashed line to the live partner; brightens
+    // with the 2s mutual-hit window freshness. World-space (pre-translate).
+    if (this.type === 'amicable' && this.pairPartner && !this.pairPartner.dead &&
+        !this.griefed && !this.pairPartner.griefed) {
+      const windowFresh = Math.min(this.pairWindowT, this.pairPartner.pairWindowT);
+      ctx.strokeStyle = `rgba(0,0,0,${0.05 + 0.12 * (windowFresh / 2)})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(this.x, this.y);
+      ctx.lineTo(this.pairPartner.x, this.pairPartner.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Σ absorb telegraph (W3): dashed chain to the windup target (Task C
+    // ChainLine primitive). World-space (pre-translate).
+    if (this.type === 'summation' && this.sumState === 'windup' && this.sumTarget && !this.sumTarget.dead) {
+      const t = 1 - this.sumWindup / this.sumWindupTime;
+      ChainLine(this.x, this.y, this.sumTarget.x, this.sumTarget.y, '#00e5ff', t);
+    }
+
+    // W8 f(x) PLOTTER trail (Task C): fading world-space cells — the mobile
+    // hazard trail (damage lives in update(); draw-only here). Alpha follows
+    // the ~1s cell life. Balanced: own save/restore.
+    if (this.type === 'plotter' && this.plotTrail.length > 0) {
+      ctx.save();
+      for (const cell of this.plotTrail) {
+        const fade = cell.t / this.plotTrailLife;
+        ctx.strokeStyle = `rgba(0,0,0,${0.05 + 0.15 * fade})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cell.x, cell.y, this.plotTrailRadius * (0.6 + 0.4 * fade), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     ctx.translate(this.x, this.y);
 
     if (this.spawnTimer > 0) {
@@ -916,6 +1866,14 @@ export class Enemy {
       ctx.beginPath();
       ctx.arc(0, 0, bgSize + 4 + fz * 4, 0, Math.PI * 2);
       ctx.stroke();
+      if (this.ticking) {
+        const fusePct = Math.max(0, this.fuseTimer / (this.origFuseTimer || 2.5));
+        ctx.strokeStyle = `rgba(220,60,60,${0.2 + fusePct * 0.3})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 7, -Math.PI / 2, -Math.PI / 2 + fusePct * Math.PI * 2);
+        ctx.stroke();
+      }
     } else if (this.type === 'dasher') {
       if (this.dashWindup > 0) {
         const wp = 1 - this.dashWindup / 0.6;
@@ -981,10 +1939,293 @@ export class Enemy {
       ctx.moveTo(Math.cos(this.angle) * sight, Math.sin(this.angle) * sight);
       ctx.lineTo(Math.cos(this.angle) * (sight + 4), Math.sin(this.angle) * (sight + 4));
       ctx.stroke();
+    } else if (this.type === 'factorial') {
+      // Rotating "k!" telegraph ring — the current tick count rides the ring.
+      const k = Math.min(this.factorialTick, 9);
+      const a = this.factRingAngle;
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 6, a, a + Math.PI * 1.4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.font = `${10 * (state.textScale || 1)}px "Times New Roman", serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText(`${k}!`, 0, -(bgSize + 7));
+      // The factorial ring wraps twice once it has ticked 4+ times.
+      if (this.factTicks >= 4) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 10, a * 1.3, a * 1.3 + Math.PI * 1.6);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else if (this.type === 'amicable') {
+      // 2s mutual-window freshness ring: a countdown arc on each member.
+      if (this.pairWindowT > 0) {
+        const wp = this.pairWindowT / 2;
+        ctx.strokeStyle = `rgba(0,0,0,${0.05 + wp * 0.15})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 3, -Math.PI / 2, -Math.PI / 2 + wp * Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (this.type === 'radix') {
+      // Permanent √ ring: dashed circle with a gap + tick — reads as a root.
+      ctx.strokeStyle = 'rgba(0,0,0,0.07)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([8, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 4, 0.2, Math.PI * 2 + 0.2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(bgSize + 7, 0);
+      ctx.lineTo(bgSize + 3, -4);
+      ctx.moveTo(bgSize + 7, 0);
+      ctx.lineTo(bgSize + 3, 4);
+      ctx.stroke();
+    } else if (this.type === 'lim') {
+      // ε convergence counter next to the glyph — ε → 0 as shots converge.
+      const rem = Math.max(0, 5 - this.limShots);
+      ctx.fillStyle = `rgba(0,0,0,${rem === 0 ? 0.55 : 0.3})`;
+      ctx.font = `${9 * (state.textScale || 1)}px "Times New Roman", serif`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+      ctx.fillText(`ε${rem}`, bgSize * 0.8, -this.size * 0.3);
+    } else if (this.type === 'phi') {
+      // Golden spiral telegraph: rotates while regenerating, stops + dims
+      // during the 3s hit pause.
+      const regen = this.regenTimer <= 0;
+      const pulse = Math.sin(this.phiSpiralAngle * 1.7) * 0.5 + 0.5;
+      ctx.strokeStyle = `rgba(0,0,0,${regen ? 0.05 + pulse * 0.09 : 0.03})`;
+      ctx.lineWidth = 1.5;
+      const a0 = this.phiSpiralAngle;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 4, a0, a0 + Math.PI * 0.9);
+      ctx.arc(0, 0, bgSize + 7, a0 + Math.PI, a0 + Math.PI * 1.5);
+      ctx.stroke();
+    } else if (this.type === 'pi') {
+      // Emission telegraph: pulsing full ring + countdown arc while arming.
+      if (this.ringTimer < 0.4) {
+        const tp = 1 - this.ringTimer / 0.4;
+        ctx.strokeStyle = `rgba(0,0,0,${0.05 + tp * 0.14})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 4 + tp * 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(0,0,0,${0.1 + tp * 0.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 6, -Math.PI / 2, -Math.PI / 2 + tp * Math.PI * 2);
+        ctx.stroke();
+      }
+      // Live rings: dashed expanding circles that fade with age.
+      for (const ring of this.rings) {
+        const fade = 1 - ring.t / this.ringLife;
+        ctx.strokeStyle = `rgba(0,0,0,${0.04 + 0.1 * fade})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, ring.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else if (this.type === 'canceller') {
+      // Constant ∅ ring at the pulse radius.
+      const cp = Math.sin(Date.now() * 0.004) * 0.5 + 0.5;
+      ctx.strokeStyle = `rgba(0,0,0,${0.04 + cp * 0.05})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.cancelPulseRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Death pulse visual (0.3s): expanding ring via the shared primitive.
+      if (this.cancelPulse > 0) {
+        PulseRing(0, 0, this.cancelPulseRadius, '#444', 1 - this.cancelPulse / 0.3);
+      }
+    } else if (this.type === 'summation') {
+      // Windup: pulsing ∑ glyph + bright ring. Stunned: broken dashed ring.
+      if (this.sumState === 'windup') {
+        const wp = 1 - this.sumWindup / this.sumWindupTime;
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.02);
+        ctx.strokeStyle = `rgba(0,0,0,${0.08 + wp * 0.12})`;
+        ctx.lineWidth = 2 + wp * 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 4 + wp * 5, 0, Math.PI * 2 * wp);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.15 * pulse})`;
+        ctx.font = `${Math.max(10, this.size * 0.35) * (state.textScale || 1)}px "Times New Roman", serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText('∑', 0, -this.size * 0.9);
+      } else if (this.sumState === 'stunned') {
+        ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else if (this.type === 'matrix') {
+      // 3×3 grid body: nine cells over the shared pool — dead cells (killed
+      // by pool loss, top-left first) go dark. Static geometry: no pulse,
+      // no rng, reduce-motion safe by construction.
+      const cw = this.size * 0.4;
+      const gap = 2;
+      const off = cw + gap;
+      const cellsDead = this.matrixCellKills ? this.matrixCellKills.length : 0;
+      for (let i = 0; i < 9; i++) {
+        const cx = -off + (i % 3) * off;
+        const cy = -off + Math.floor(i / 3) * off;
+        ctx.fillStyle = i < cellsDead ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.06)';
+        ctx.fillRect(cx - cw / 2, cy - cw / 2, cw, cw);
+        ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - cw / 2, cy - cw / 2, cw, cw);
+      }
+    } else if (this.type === 'modulus') {
+      // |x| absolute-value bars: a vertical pair flanking the glyph.
+      const m = bgSize + 6;
+      ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-m, -bgSize * 0.9);
+      ctx.lineTo(-m, bgSize * 0.9);
+      ctx.moveTo(m, -bgSize * 0.9);
+      ctx.lineTo(m, bgSize * 0.9);
+      ctx.stroke();
+    } else if (this.type === 'zero') {
+      // 0: a faint open ring — reads as an empty, harmless glyph.
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 3, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.type === 'inverse') {
+      // f⁻¹ (W8): dashed inverse ring + superscript label. Static — no
+      // Date.now pulse — so it is accessibility-neutral under reduce-motion.
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.font = `${10 * (state.textScale || 1)}px "Times New Roman", serif`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+      ctx.fillText('f⁻¹', bgSize * 0.8, -this.size * 0.3);
+    } else if (this.type === 'denominator') {
+      // p/q (W8): bright full ring while buffed; otherwise a 1.5s idle-fill
+      // arc telegraph that completes exactly as the buff triggers.
+      if (this.denActive) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 4, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (this.denIdleTimer > 0) {
+        const fp = Math.min(1, this.denIdleTimer / 1.5);
+        ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, bgSize + 4, -Math.PI / 2, -Math.PI / 2 + fp * Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (this.type === 'mirror') {
+      // e (W8): double mirror ring — solid inner, dashed outer.
+      ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (this.type === 'epsilon') {
+      // ε: tight dashed double ring — the barrier that ignores i-dash
+      // pass-through. Static (no pulse; accessibility-safe).
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, bgSize + 7, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.type === 'vector') {
+      // î: faint orbit circle at orbitRadius + a tick along the current
+      // tangential shot direction. The circle's alpha breathes slowly unless
+      // accessibilityMode (reduce-motion) is on.
+      const pulse = state.accessibilityMode ? 0 : 0.02 * Math.sin(this.orbitAngle * 2);
+      ctx.strokeStyle = `rgba(0,0,0,${0.05 + pulse})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.orbitRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 2;
+      const ta = this.orbitAngle + Math.PI / 2;
+      const tr = bgSize + 6;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ta) * tr, Math.sin(ta) * tr);
+      ctx.lineTo(Math.cos(ta) * (tr + 6), Math.sin(ta) * (tr + 6));
+      ctx.stroke();
+    } else if (this.type === 'tangent') {
+      // Arrow tick toward the live homing target (½ clone if char 'h' and
+      // alive, else the player) — reads the escort pressure at a glance.
+      const clone = state.clone;
+      let tx = 0, ty = 0;
+      if (state.selectedChar === 'h' && clone && clone.hp > 0) {
+        tx = clone.x - this.x;
+        ty = clone.y - this.y;
+      } else if (state.player) {
+        tx = state.player.x - this.x;
+        ty = state.player.y - this.y;
+      }
+      const td = Math.hypot(tx, ty) || 1;
+      const ux = tx / td, uy = ty / td;
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ux * (bgSize + 3), uy * (bgSize + 3));
+      ctx.lineTo(ux * (bgSize + 10), uy * (bgSize + 10));
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(ux * (bgSize + 10), uy * (bgSize + 10));
+      ctx.lineTo(ux * (bgSize + 10) - uy * 5, uy * (bgSize + 10) + ux * 5);
+      ctx.moveTo(ux * (bgSize + 10), uy * (bgSize + 10));
+      ctx.lineTo(ux * (bgSize + 10) + uy * 5, uy * (bgSize + 10) - ux * 5);
+      ctx.stroke();
+    } else if (this.type === 'plotter') {
+      // f(x): a tiny formula tag rides the glyph (static; accessibility-safe).
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.font = `${10 * (state.textScale || 1)}px "Times New Roman", serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText('f(x)', 0, -this.size * 0.7);
     }
 
     if (this.anomaly) {
-      const glitch = rng() < 0.1 ? 2 : 0;
+      // Draw-only anomaly accent: derive it from stable enemy state rather
+      // than consuming the gameplay RNG (or the ambient Math.random stream).
+      const glitch = (Math.abs(Math.floor(this.x + this.y + this.value)) % 10 === 0) ? 2 : 0;
       ctx.strokeStyle = `rgba(0,0,0,${0.08 + glitch * 0.04})`;
       ctx.lineWidth = 1;
       ctx.setLineDash([glitch > 0 ? 1 : 3, glitch > 0 ? 2 : 3]);
@@ -1038,6 +2279,8 @@ export class Enemy {
       ctx.arc(0, 0, this.size * (1 + progress * 0.5), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+      ctx.globalAlpha = 1;
+      ctx.restore();
       return;
     }
 
@@ -1050,6 +2293,10 @@ export class Enemy {
     ctx.fillRect(-hpW / 2, hpY, hpW * (this.hp / this.maxHp), hpH);
 
     const fontSize = Math.max(14, this.size * 0.5);
+    ctx.save();
+    if (this.hitSquash > 0) {
+      ctx.scale(1, 0.85 + 0.15 * (1 - this.hitSquash / 0.1));
+    }
     ctx.font = `${fontSize * (state.textScale || 1)}px ${this.font}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = this.hitFlash > 0 ? '#c44' : '#333';
@@ -1061,11 +2308,22 @@ export class Enemy {
       ctx.fillText(this.displayNumber, 0, 1);
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
 
     ctx.fillStyle = '#999';
     ctx.font = `${fontSize * 0.4 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textBaseline = 'top';
     ctx.fillText(`(${this.value})`, 0, this.size * 0.2);
+
+    if (this.subStamp && this.subStamp.t > 0) {
+      ctx.save();
+      ctx.fillStyle = '#c44';
+      ctx.font = `${fontSize * 0.35 * (state.textScale || 1)}px ${this.font}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.subStamp.text, this.size * 0.75, 1);
+      ctx.restore();
+    }
 
     if (this.type === 'tank' && this.ledgerStacks > 0) {
       const dr = Math.min(this.ledgerStacks * 15, 60);

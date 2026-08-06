@@ -1,7 +1,17 @@
 import { state } from './state.js';
 import { W, H } from './canvas.js';
 
+// Directional kick offsets (gun recoil, sword hits, dash start). Module-local:
+// not part of state.js, decay fast, and never exceed a few px.
+let kickX = 0;
+let kickY = 0;
+
 export const Camera = {
+  // Push the camera in `angle` direction by `amount` px (decays over ~0.1s).
+  kick(amount, angle = 0) {
+    kickX += Math.cos(angle) * amount;
+    kickY += Math.sin(angle) * amount;
+  },
   update(dt) {
     if (state.accessibilityMode) {
       state.screenShake = 0;
@@ -9,6 +19,15 @@ export const Camera = {
       state.screenShakeY = 0;
       state.cameraZoom = 0;
       state.flashAlpha = 0;
+      state.zoomHold = 0;
+      // hitstop: main.js only decrements it when the freeze applies (which
+      // accessibilityMode disables), so a set value would linger forever and
+      // permanently block the natural HP regen (katana-player.js reads
+      // state.hitstop <= 0). Zero it here — the game update that follows may
+      // re-set it, but apply()/reset() below re-zero what reaches the draw.
+      state.hitstop = 0;
+      kickX = 0;
+      kickY = 0;
       return;
     }
     if (state.screenShake > 0) {
@@ -20,9 +39,21 @@ export const Camera = {
       state.screenShakeX = 0;
       state.screenShakeY = 0;
     }
+    kickX *= Math.pow(0.75, dt * 60);
+    kickY *= Math.pow(0.75, dt * 60);
+    if (Math.abs(kickX) < 0.05) kickX = 0;
+    if (Math.abs(kickY) < 0.05) kickY = 0;
     if (state.cameraZoom > 0) {
       state.cameraZoom *= Math.pow(0.9, dt * 60);
       if (state.cameraZoom < 0.001) state.cameraZoom = 0;
+    }
+    // C1 kill-cam micro-zoom: while the hold (declared in state.js, set by
+    // main.js on multi-kills) is active, keep the zoom floored at 0.18; when
+    // it expires the normal decay above resumes.
+    const zoomHold = state.zoomHold || 0;
+    if (zoomHold > 0) {
+      state.cameraZoom = Math.max(state.cameraZoom, 0.18);
+      state.zoomHold = zoomHold - dt;
     }
     if (state.flashAlpha > 0) {
       state.flashAlpha *= Math.pow(0.9, dt * 60);
@@ -30,8 +61,21 @@ export const Camera = {
     }
   },
   apply(ctx) {
+    if (state.accessibilityMode) {
+      // Camera.update() zeroed these before the game update ran — but the
+      // update itself re-kicks / re-zooms (sword hits, boss windups, death
+      // zooms), so re-zero what the draw would otherwise translate/scale by.
+      // save() keeps the paired save/restore contract with reset().
+      state.screenShakeX = 0;
+      state.screenShakeY = 0;
+      state.cameraZoom = 0;
+      kickX = 0;
+      kickY = 0;
+      ctx.save();
+      return;
+    }
     ctx.save();
-    ctx.translate(state.screenShakeX || 0, state.screenShakeY || 0);
+    ctx.translate((state.screenShakeX || 0) + kickX, (state.screenShakeY || 0) + kickY);
     if (state.cameraZoom) {
       const cx = 500, cy = 350;
       ctx.translate(cx, cy);
@@ -40,6 +84,10 @@ export const Camera = {
     }
   },
   reset(ctx) {
+    // The screen-pass white flash (main.js) reads state.flashAlpha after the
+    // world draw — the game update re-set it post-zero, so clamp it here too
+    // (flashAlpha is a motion-reduction target, not a gameplay input).
+    if (state.accessibilityMode) state.flashAlpha = 0;
     ctx.restore();
   }
 };

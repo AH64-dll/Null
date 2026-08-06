@@ -47,18 +47,33 @@ function updatePillars(dt) {
 function drawPillars(ctx) {
   for (const z of state.pillarZones) {
     if (z.phase === 'warning') {
+      // Task D: readable telegraph — pulsing dashed ring, growing fill and a
+      // countdown arc that closes as the collapse approaches.
+      const progress = clamp(1 - z.warning / 0.8, 0, 1);
       const pulse = Math.sin(Date.now() * 0.008) * 0.3 + 0.7;
-      ctx.strokeStyle = `rgba(0,0,0,${0.04 * pulse})`;
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = `rgba(0,0,0,${0.22 * pulse})`;
+      ctx.lineWidth = 2;
       ctx.setLineDash([3, 4]);
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.radius * pulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = `rgba(0,0,0,${0.015 * pulse})`;
+      ctx.fillStyle = `rgba(0,0,0,${0.03 + progress * 0.07})`;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.radius * 0.5 * pulse, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.radius, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+      ctx.stroke();
+      // U5: countdown numeral (ceil of the seconds left in the warning) in
+      // the zone center — augments the fill, never replaces it.
+      ctx.fillStyle = '#222';
+      ctx.font = `bold ${15 * (state.textScale || 1)}px "Times New Roman", serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.ceil(z.warning)), z.x, z.y);
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.05)';
       ctx.beginPath();
@@ -111,11 +126,14 @@ function drawBinaryGrid(ctx) {
     for (let c = 0; c < GRID_COLS; c++) {
       const idx = r * GRID_COLS + c;
       if (idx < state.gridState.length && state.gridState[idx]) {
+        // Task D: kill cells were practically invisible at 0.02 alpha — bump
+        // to a readable pulsing fill so the grid reads as danger before it
+        // deals damage.
         const pulse = Math.sin(Date.now() * 0.003 + c + r) * 0.3 + 0.7;
-        ctx.fillStyle = `rgba(0,0,0,${0.02 * pulse})`;
+        ctx.fillStyle = `rgba(0,0,0,${0.1 * pulse})`;
         ctx.fillRect(c * CELL_W, r * CELL_H, CELL_W, CELL_H);
-        ctx.strokeStyle = `rgba(0,0,0,${0.03 * pulse})`;
-        ctx.lineWidth = 0.5;
+        ctx.strokeStyle = `rgba(0,0,0,${0.18 * pulse})`;
+        ctx.lineWidth = 1;
         ctx.strokeRect(c * CELL_W, r * CELL_H, CELL_W, CELL_H);
       } else {
         ctx.strokeStyle = 'rgba(0,0,0,0.015)';
@@ -124,20 +142,46 @@ function drawBinaryGrid(ctx) {
       }
     }
   }
+  // U5: countdown numeral (ceil of the seconds until the grid rerolls) at
+  // the arena center — tells the player how long the current layout lasts.
+  const gridRemain = state._gridTimer || 0;
+  if (gridRemain > 0) {
+    ctx.fillStyle = '#222';
+    ctx.font = `bold ${16 * (state.textScale || 1)}px "Times New Roman", serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.ceil(gridRemain)), W / 2, H / 2);
+  }
 }
 
 // ----- Gravity Wells (waves 15-19) -----
+const GRAVITY_WELL_WARNING = 1.0; // seconds of telegraph before pull/damage
+
 function updateGravityWells(dt) {
   state._gravityTimer -= dt;
   if (state._gravityTimer <= 0) {
-    state._gravityTimer = 5.0 + rand(0, 2);
+    // gravityWells theorem: wells spawn every 1.5-2.5s instead of 5-7s.
+    // state.theorems is Task-B-declared (undefined until then — treat as
+    // empty); still rand()-driven so seeded runs stay deterministic.
+    const fast = (state.theorems || []).includes('gravityWells');
+    state._gravityTimer = fast ? 1.5 + rand(0, 1) : 5.0 + rand(0, 2);
     const gx = rand(120, W - 120);
     const gy = rand(120, H - 120);
-    state.gravityWells.push({ x: gx, y: gy, radius: 80, life: 4.0, strength: 60 + rand(0, 30) });
+    state.gravityWells.push({
+      x: gx, y: gy, radius: 80, life: 4.0, strength: 60 + rand(0, 30),
+      phase: 'warning', warning: GRAVITY_WELL_WARNING
+    });
     state.floatingTexts.push(new FloatingText(gx, gy - 20, '⟳', '#888', 1.0, null, 18));
   }
   if (state.player) {
     for (const w of state.gravityWells) {
+      // Task D: visible warning phase before the well activates — no pull and
+      // no damage while the telegraph ring is up.
+      if (w.phase === 'warning') {
+        w.warning -= dt;
+        if (w.warning <= 0) w.phase = 'active';
+        continue;
+      }
       const d = Math.hypot(state.player.x - w.x, state.player.y - w.y);
       if (d < w.radius && d > 0) {
         const pull = (1 - d / w.radius) * w.strength * dt;
@@ -158,6 +202,27 @@ function updateGravityWells(dt) {
 function drawGravityWells(ctx) {
   for (const w of state.gravityWells) {
     const pulse = Math.sin(Date.now() * 0.004) * 0.5 + 0.5;
+    if (w.phase === 'warning') {
+      // Task D: warning telegraph — bold dashed ring + countdown arc.
+      const progress = clamp(1 - w.warning / GRAVITY_WELL_WARNING, 0, 1);
+      ctx.strokeStyle = `rgba(0,0,0,${0.25 + pulse * 0.1})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, w.radius * (0.7 + progress * 0.3), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = `rgba(0,0,0,${0.03 + progress * 0.05})`;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, w.radius * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, w.radius, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+      ctx.stroke();
+      continue;
+    }
     for (let i = 0; i < 3; i++) {
       const r = w.radius * (0.3 + i * 0.25 + pulse * 0.1);
       ctx.strokeStyle = `rgba(0,0,0,${0.03 + (1 - i * 0.3) * 0.03})`;
@@ -171,22 +236,33 @@ function drawGravityWells(ctx) {
   }
 }
 
-// ----- Arena Contraction (waves 20-24) -----
+// ----- Arena Contraction (waves 20-24, permanent as UNDEFINED BLEED ≥ 80) -----
 function updateArenaContraction(dt) {
   state._arenaTimer -= dt;
   if (state._arenaTimer <= 0) {
     state._arenaTimer = 8.0 + rand(0, 2);
-    state._arenaPhase = state._arenaPhase === 'contracted' ? 'expanding' : 'contracted';
-    if (state._arenaPhase === 'contracted') {
+    if (state.permanentShrink === true) {
+      // UNDEFINED BLEED (wave ≥ 80): the arena never expands back — each
+      // timer cycle re-contracts with a fresh margin, forever. state key
+      // declared by Task D, set by Task E at wave 80.
+      state._arenaPhase = 'contracted';
       state._arenaMargin = rand(80, 150);
       state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '◌ CONTRACTING', '#777', 1.5, null, 18));
     } else {
-      state._arenaMargin = 0;
-      state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '◌ EXPANDING', '#777', 1.5, null, 18));
+      state._arenaPhase = state._arenaPhase === 'contracted' ? 'expanding' : 'contracted';
+      if (state._arenaPhase === 'contracted') {
+        state._arenaMargin = rand(80, 150);
+        state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '◌ CONTRACTING', '#777', 1.5, null, 18));
+      } else {
+        state._arenaMargin = 0;
+        state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 50, '◌ EXPANDING', '#777', 1.5, null, 18));
+      }
     }
   }
   const margin = state._arenaMargin || 0;
-  if (margin > 0 && state.player) {
+  // accessibilityMode: the boundary stays visible as a telegraph, but it
+  // never shoves or chips the player (same mitigation as camera shake/zoom).
+  if (margin > 0 && state.player && state.accessibilityMode !== true) {
     const clamped = (v, minV, maxV) => Math.max(minV, Math.min(maxV, v));
     const px = clamped(state.player.x, margin, W - margin);
     const py = clamped(state.player.y, margin, H - margin);
@@ -214,6 +290,16 @@ function drawArenaContraction(ctx) {
     ctx.fillRect(0, 0, margin * 0.5, H);
     ctx.fillRect(W - margin * 0.5, 0, margin * 0.5, H);
   }
+  // U5: countdown numeral (ceil of the seconds until the next contract/
+  // expand flip) at the arena center — the shrink telegraph as a digit.
+  const arenaRemain = state._arenaTimer || 0;
+  if (arenaRemain > 0) {
+    ctx.fillStyle = '#444';
+    ctx.font = `bold ${20 * (state.textScale || 1)}px "Times New Roman", serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.ceil(arenaRemain)), W / 2, H / 2);
+  }
 }
 
 // ----- Main hazard dispatcher -----
@@ -231,6 +317,10 @@ export function initHazards() {
 
 export function updateHazards(dt) {
   const wave = state.wave;
+  // UNDEFINED BLEED: permanentShrink (Task D key, set at wave ≥ 80 by Task E)
+  // keeps the arena-contraction cycle running regardless of the banded wave
+  // windows — it is no longer banded.
+  const bleeding = state.permanentShrink === true;
   if (wave >= 5 && wave <= 9) updatePillars(dt);
   if (wave >= 10 && wave <= 14) updateBinaryGrid(dt);
   if (wave >= 15 && wave <= 19) updateGravityWells(dt);
@@ -240,11 +330,14 @@ export function updateHazards(dt) {
     updateBinaryGrid(dt);
     updateGravityWells(dt);
     updateArenaContraction(dt);
+  } else if (bleeding) {
+    updateArenaContraction(dt);
   }
 }
 
 export function drawHazards(ctx) {
   const wave = state.wave;
+  const bleeding = state.permanentShrink === true;
   if (wave >= 5 && wave <= 9) drawPillars(ctx);
   if (wave >= 10 && wave <= 14) drawBinaryGrid(ctx);
   if (wave >= 15 && wave <= 19) drawGravityWells(ctx);
@@ -253,6 +346,8 @@ export function drawHazards(ctx) {
     drawPillars(ctx);
     drawBinaryGrid(ctx);
     drawGravityWells(ctx);
+    drawArenaContraction(ctx);
+  } else if (bleeding) {
     drawArenaContraction(ctx);
   }
 }

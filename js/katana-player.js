@@ -4,10 +4,24 @@
 
 import { ctx, W, H } from './canvas.js';
 import { rand, clamp, lerp, rng, effectiveValue } from './utils.js';
-import { Particle, SlashTrail, LaserTracer, ExpandingRing, FloatingText } from './effects.js';
-import { playDash, playGun, playPerfectDodge, playCounter, playCounterStinger, playHit, playKill, playSlash, playHitConfirm } from './audio.js';
+import { Particle, SlashTrail, HitSpark, LaserTracer, ExpandingRing, FloatingText, BurstRing, DivideGlyph, ReelTether } from './effects.js';
+import { playDash, playGun, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide } from './audio.js';
+import { Camera } from './camera.js';
 import { state } from './state.js';
+import { hooks } from './hooks.js';
 import { CHARACTERS } from '../data/characters.js';
+
+// 0̸ NaN absorb chaos hook — W7 Task C contract (Task E wires the 1-line call
+// at the main.js absorb site; C does NOT edit main.js):
+//   charAbsorbMult(value) → selectedChar 'nan': value × rng(0.5, 1.5)  (mean 1.0)
+//                          → any other char:       value (identity, no rng drawn)
+// rng() ONLY — seed-deterministic (the W7 determinism canary). Unseeded
+// randomness is forbidden here: this hook is a sim multiplier, not draw-time
+// flavor.
+export function charAbsorbMult(value) {
+  if (state.selectedChar === 'nan') return value * rand(0.5, 1.5);
+  return value;
+}
 
 export class KatanaPlayer {
   // ── PLACEHOLDER tuning constants — tune later ──
@@ -20,15 +34,57 @@ export class KatanaPlayer {
   static DASH_IFRAME = 0.18;     // i-frames granted by dash (s)
   static JUMP_IFRAME = 0.12;     // i-frames while airborne (s)
   static PISTOL_CD = 0.18;       // pistol cooldown (s)
-  static SWORD_CD = 0.5;         // sword cooldown (s) — 360° area attack, slower to reuse
+  // 3-step sword combo. Step lock cadence keeps single-target DPS within ±20%
+  // of the old 360° swing (28/s): see Task C report DPS table.
+  static SWORD_CD = 0.5;         // cooldown (s) after the step-3 finisher
+  static STEP_LOCK = 0.5;        // cooldown (s) between steps 1→2, 2→3
+  static STEP_DMG = [14, 14, 20];          // base damage per step (value-scaled below)
+  static STEP_ARC = [Math.PI, Math.PI, Math.PI * 2]; // sweep per step; step 2 reverses
+  static STEP_HITSTOP = [0.03, 0.05, 0.08]; // hitstop on a landed step
+  static WINDUP = 0.08;          // anticipation before active frames (aim-locked)
+  static SWING_ACTIVE = 0.18;    // active damage frames after the windup
+  static SWING_DURATION = 0.26;  // WINDUP + SWING_ACTIVE per step
+  static COMBO_TIMEOUT = 0.8;    // combo resets if no step lands within this (s)
+  static FINISHER_KNOCKBACK = 14; // px push away from the player on finisher hit
   static PISTOL_DMG = 14;        // base pistol damage (scaled by effectiveValue)
-  static SWORD_DMG = 14;         // base sword damage — same as the pistol (scaled by effectiveValue)
+  static SWORD_DMG = 14;         // step-1/2 base damage — same as the pistol (scaled by effectiveValue)
   static COUNTER_BASE = 45;      // counter base damage
-  static COUNTER_SCALE = 3.5;    // counter damage per effectiveValue
-  static SLASH_RADIUS = 120;     // melee hit radius — big area, full 360°
+  static COUNTER_SCALE = 0.75;   // counter damage per effectiveValue (Task A spec)
+  static COUNTER_TELEPORT_RANGE = 260; // max teleport distance on counter (px)
+  static SLASH_RADIUS = 120;     // melee hit radius
   static MOVE_SPEED = 3.4;       // top-down move speed
   static PERFECT_DODGE_WINDOW = 1.2;
   static DASH_NEAR_DIST = 65;    // enemy.size + this = perfect-dodge trigger range
+  // φ Phi: golden-angle (137.5°) echo arc offset — draw-only cosmetic (the
+  // hit arc in _applySwingHit is untouched). See draw() slashActive block.
+  static GOLDEN_ANGLE = (137.5 * Math.PI) / 180;
+  static HURT_HITSTOP = 0.04;    // player hurt feedback
+  static HURT_SHAKE = 2.5;
+  static HURT_FLASH = 0.25;      // red vignette duration
+  static REGEN = 0.02;           // HP per (dt*60) tick ≈ 1.2 HP/s @ 60Hz
+  // ── Wave-7 characters (Task A: √2 Radical + π Pi) ──
+  // √2 Radical (rootRamp): consecutive hits on the SAME enemy ramp the
+  // damage ×ROOT_RAMP per hit, capped at ROOT_MAX_STACKS; hitting any other
+  // enemy or idling ROOT_IDLE seconds resets. Stack math: hit 1 = base
+  // ×0.75 × 1.414^0; hit n = ×0.75 × 1.414^(n-1); the cap (×4 stacks = the
+  // 4th ramp step) is ×0.75 × 1.414^4 = ×0.75 × 4 = ×3 total.
+  static ROOT_BASE = 0.75;
+  static ROOT_RAMP = 1.414;
+  static ROOT_MAX_STACKS = 4;
+  static ROOT_IDLE = 0.8;
+  // π Pi (piWheel): a circumference arc spins at PI_WHEEL_REV rev/s at
+  // radius 70 + 0.2eff, dealing PI_WHEEL_DMG + 0.15eff per enemy swept, with
+  // a PI_WHEEL_CD per-enemy cooldown. The sword is the fallback weapon:
+  // ×PI_SWORD_MULT damage with a PI_STEP_LOCK_CHANCE to lock the combo step.
+  static PI_WHEEL_REV = 2;
+  static PI_WHEEL_RADIUS = 70;
+  static PI_WHEEL_RADIUS_SCALE = 0.2;
+  static PI_WHEEL_DMG = 10;
+  static PI_WHEEL_DMG_SCALE = 0.15;
+  static PI_WHEEL_CD = 0.33;
+  static PI_WHEEL_HALF_ARC = 0.6;   // angular half-width of the drawn arc
+  static PI_SWORD_MULT = 0.85;
+  static PI_STEP_LOCK_CHANCE = 0.2;
 
   constructor(charId) {
     const charCfg = CHARACTERS[charId] || CHARACTERS['0'];
@@ -38,8 +94,8 @@ export class KatanaPlayer {
     this.x = W / 2;
     this.y = H / 2;
     this.value = charCfg.startValue || 0;
-    this.maxHp = 85;
-    this.hp = 85;
+    this.maxHp = charCfg.maxHp || 85;
+    this.hp = this.maxHp;
 
     // Movement feel (PLACEHOLDER — keep property name `speed` for wasd.test)
     this.speed = KatanaPlayer.MOVE_SPEED;
@@ -50,11 +106,21 @@ export class KatanaPlayer {
     this.dashTimer = 0;
     this.dashCooldown = 0;
     this.pistolCooldown = 0;
+    // W4 SQUARE (Task E): true while the LMB pistol charge is in progress
+    // (main.js mousedown/mouseup own the lifecycle). READ by the main.js
+    // auto-fire gate (suppressed while charging) and the move-speed ×0.85
+    // below; the charge seconds themselves live on state.pistolCharge.
+    this.pistolCharging = false;
     this.swordCooldown = 0;
     this.attackDuration = 0;
+    this.bufferedSword = null;
+    this.bufferedSwordAge = 0;
     this.killCounter = 0;
-    this.lifestealPct = 0;        // default 0
+    // φ Phi: wired from the character entry (lifestealPct: 0.382). The
+    // consume point is _healLifesteal() at each damage-dealt site below.
+    this.lifestealPct = charCfg.lifestealPct || 0; // default 0
     this.phaseIntangible = false; // default false
+    this.reflectionBudget = 3;    // reflections per dash window (consumed by enemy-projectile.js)
 
     // Aim + slash visuals
     this.angle = 0;
@@ -64,6 +130,17 @@ export class KatanaPlayer {
     this.dashing = false;
     this.dashDir = { x: 0, y: 0 };
     this.nearEnemyDuringDash = null;
+
+    // 3-step combo state
+    this.comboStep = 1;
+    this.currentStep = 1;
+    this.lastSwingTime = 0;
+    this.swingHitDone = true;    // no pending delayed hit
+    this.swingDuration = KatanaPlayer.SWING_DURATION;
+
+    // Hurt / landing feedback
+    this.hurtFlash = 0;
+    this.landTimer = 0;
 
     // Z-axis hop (top-down, no global gravity)
     this.z = 0;
@@ -81,9 +158,53 @@ export class KatanaPlayer {
     this.speedBuffTimer = 0;
     this.shieldHp = 0;
     this.dashHitSet = new Set();
+
+    // ── Wave-2 powerup buff flags (constructor-initialized: a fresh player
+    // per run auto-resets all of them; nothing lazy on the player).
+    this.integralBuffTimer = 0;   // ∫ Integral: each hit queues a burn DoT
+    this.x10BuffTimer = 0;        // ×10 Multiply: damage ×1.4 (absorb side: Task B)
+    this.rootBuffTimer = 0;       // √ Extract Root: 4th hit on an enemy ×2.5
+    this.divFieldTimer = 0;       // ÷ Divide Field: enemies within 250px ×1.5
+    this.limitBuffTimer = 0;      // ∞ Limit: combo freeze (consumed by Task E)
+    this.partialHits = 0;         // ∂ Partial Derivative: next 3 attacks add a 50% hit
+    this.piBuffTimer = 0;         // π Circumference: all 3 sword steps sweep 360°
+    this.burnQueue = [];          // ∫ queued DoT entries {enemy, dps, t}
+    this.hitCounts = new Map();   // √ per-enemy hit counters
+    // ℤ Integers (intg): per-enemy mod-3 hit counters — every 3rd direct hit
+    // on the SAME enemy fires a 110px AoE burst (see _trackIntgHit). Reset on
+    // target switch or 0.8s idle (mirrors the √2 root cadence).
+    this.intgHits = new Map();    // enemy → hit count (0..2)
+    this.intgIdleTimer = 0;       // 0.8s idle → clear the map
+    this.intgLastTarget = null;   // last enemy hit (target switch resets)
+
+    // Wave-2 skills
+    this.burstCooldown = 0;       // W1 "!" Factorial Burst cooldown (8s)
+    this.burstWindup = 0;         // W1 windup timer (aim-locked, dt-based)
+    this.burstStartHp = 0;        // W1 hp at windup start (hurt → fires at 50%)
+    this.burstAim = 0;            // W1 aim locked at cast time
+    this.divideCooldown = 0;      // W2 ÷ Divide & Conquer cooldown (6s)
+
+    // W3 √ Root Reel state (Task D)
+    this.reelCooldown = 0;        // W3 Root Reel cooldown (4s)
+    this.reelTether = null;       // active tether {x1,y1,x2,y2,t} — drawn by draw()
+
+    // C5 F! Factorial stack state
+    this.factStack = 0;           // 0-4 → damage mult [1,2,6,24]
+    this.factIdleTimer = 0;       // 2s without a kill resets the stack
+    this.lastKillsSeen = 0;       // state.kills delta detector
+
+    // ── Wave-7 character state (Task A; per-player, auto-reset per run) ──
+    // √2 Radical ramp: current target + ramp count + idle window.
+    this.rootTarget = null;       // enemy the ramp is focused on
+    this.rootStacks = 0;          // 0-4 ramp steps applied (0 = first hit)
+    this.rootIdleTimer = 0;       // counts down to the 0.8s idle reset
+    // π Pi wheel: rotating arc angle + per-enemy last-hit timestamps.
+    this.piWheelAngle = 0;        // radians; 2 rev/s
+    this.piWheelLastHit = new Map(); // enemy → state.gameTime of last hit
   }
 
   update(dt) {
+    this.lastSwingTime += dt;
     // Decay timers
     this.pistolCooldown = Math.max(0, this.pistolCooldown - dt);
     this.swordCooldown = Math.max(0, this.swordCooldown - dt);
@@ -91,6 +212,40 @@ export class KatanaPlayer {
     this.invincible = Math.max(0, this.invincible - dt);
     this.perfectDodgeWindow = Math.max(0, this.perfectDodgeWindow - dt);
     this.attackDuration = Math.max(0, this.attackDuration - dt);
+    this.burstCooldown = Math.max(0, this.burstCooldown - dt);
+    this.divideCooldown = Math.max(0, this.divideCooldown - dt);
+    this.reelCooldown = Math.max(0, this.reelCooldown - dt);
+    this.integralBuffTimer = Math.max(0, this.integralBuffTimer - dt);
+    this.x10BuffTimer = Math.max(0, this.x10BuffTimer - dt);
+    this.rootBuffTimer = Math.max(0, this.rootBuffTimer - dt);
+    this.divFieldTimer = Math.max(0, this.divFieldTimer - dt);
+    this.limitBuffTimer = Math.max(0, this.limitBuffTimer - dt);
+    this.piBuffTimer = Math.max(0, this.piBuffTimer - dt);
+
+    // Counter window ends when the perfect-dodge window expires — NOT at dash
+    // end (the window outlives the 0.12s dash by ~1.08s, so the RMB counter
+    // stays alive for the whole 1.2s). E2 (Task E): the reflection budget
+    // also resets here — a fresh window always starts with the full 3
+    // bounces (enemy-projectile.js consumes it; dash() pre-seeds it, and the
+    // close resets it, so a window can never leak budget across dashes).
+    if (this.perfectDodgeWindow <= 0) {
+      this.nearEnemyDuringDash = null;
+      this.reflectionBudget = 3;
+    }
+
+    // Buffered sword swing fires when the cooldown clears; age is gameplay
+    // time, not wall-clock time, so paused/slow frames remain deterministic.
+    if (this.bufferedSword) {
+      this.bufferedSwordAge -= dt;
+      if (this.swordCooldown <= 0) {
+        if (this.bufferedSwordAge >= 0) this._doSwing(this.bufferedSword.angle);
+        this.bufferedSword = null;
+        this.bufferedSwordAge = 0;
+      } else if (this.bufferedSwordAge <= 0) {
+        this.bufferedSword = null;
+        this.bufferedSwordAge = 0;
+      }
+    }
 
     // Powerup buff decay
     if (this.dmgBuffTimer > 0) {
@@ -111,16 +266,80 @@ export class KatanaPlayer {
       this.phaseIntangible = false;
     }
 
+    // ∫ Integral burn DoT ticks (dt-based; 'burn' source — Task B suppresses
+    // prime-combo advance and fraction splits for it, like 'bomb').
+    for (let i = this.burnQueue.length - 1; i >= 0; i--) {
+      const b = this.burnQueue[i];
+      if (!b.enemy || b.enemy.dead) { this.burnQueue.splice(i, 1); continue; }
+      b.t -= dt;
+      if (b.t <= 0) { this.burnQueue.splice(i, 1); continue; }
+      b.enemy.takeDamage(b.dps * dt, this, 'burn');
+    }
+
+    // C5 F! Factorial: stack on kills (state.kills delta), reset after 2s idle.
+    if (this.charCfg && this.charCfg.factorial) {
+      const killsNow = state.kills || 0;
+      if (killsNow !== this.lastKillsSeen) {
+        this.lastKillsSeen = killsNow;
+        this.factIdleTimer = 2;
+        if (this.factStack < 4) {
+          this.factStack++;
+          state.floatingTexts.push(new FloatingText(
+            this.x, this.y - this.size - 30,
+            `${this.factStack}! = ${[1, 2, 6, 24][this.factStack - 1]}×`,
+            '#333', 1.0, null, 16
+          ));
+        }
+      } else if (this.factStack > 0) {
+        this.factIdleTimer -= dt;
+        if (this.factIdleTimer <= 0) this.factStack = 0;
+      }
+    }
+
+    // √2 Radical: 0.8s without a hit resets the ramp (target + stacks).
+    if (this.charCfg && this.charCfg.rootRamp && this.rootTarget) {
+      this.rootIdleTimer -= dt;
+      if (this.rootIdleTimer <= 0) {
+        this.rootTarget = null;
+        this.rootStacks = 0;
+      }
+    }
+
+    // π Pi: the rotating circumference arc sweeps enemies every frame.
+    if (this.charCfg && this.charCfg.piWheel) this._updatePiWheel(dt);
+
+    // ℤ Integers: 0.8s idle clears the per-enemy mod-3 hit counters.
+    if (this.intgIdleTimer > 0) {
+      this.intgIdleTimer -= dt;
+      if (this.intgIdleTimer <= 0) {
+        this.intgIdleTimer = 0;
+        this.intgHits.clear();
+        this.intgLastTarget = null;
+      }
+    }
+
+    // e Euler: value compounds at e/100 per second. EXACT formula:
+    //   value += value × (e/100) × dt   (e = Math.E ≈ 2.71828 → 0.0271828/s)
+    // The spec's "~1.718%/s" is loose prose for the slow-start economy — the
+    // e/100 formula is authoritative (1s tick from 100 → 102.7182…). Pure dt
+    // math, zero rng: seed-deterministic by construction. With absorbMult 0.6
+    // (data/characters.js, Task A) early game trails Zero; the compound curve
+    // overtakes it late (≈2× Zero's by spec §III).
+    if (state.selectedChar === 'euler') {
+      this.value += this.value * (Math.E / 100) * dt;
+    }
+
     // Z-hop physics
     if (this.jumping) {
       const g = this.vz > 0 ? KatanaPlayer.GRAVITY_RISE : KatanaPlayer.GRAVITY_FALL;
       this.vz -= g * dt;
       this.z += this.vz * dt;
-      this.invincible = Math.max(this.invincible, KatanaPlayer.JUMP_IFRAME);
       if (this.z <= 0) {
         this.z = 0;
         this.vz = 0;
         this.jumping = false;
+        this._landingDust();
+        this.landTimer = 0.15;
       }
     }
 
@@ -131,10 +350,11 @@ export class KatanaPlayer {
       this.y += this.dashDir.y * dashSpd * dt;
       this.dashTimer -= dt;
       this.invincible = Math.max(this.invincible, KatanaPlayer.DASH_IFRAME);
-      this.dashTrail.push({ x: this.x, y: this.y, alpha: 0.5 });
+      this.dashTrail.push({ x: this.x, y: this.y, alpha: 0.6, size: rand(0.85, 1.05) });
       if (this.dashTimer <= 0) {
         this.dashing = false;
-        this.nearEnemyDuringDash = null;
+        // nearEnemyDuringDash survives the dash end: the counter window
+        // (perfectDodgeWindow) decides when it clears (see above).
       }
     } else {
       // WASD movement (identical semantics to old Player for wasd.test)
@@ -150,43 +370,243 @@ export class KatanaPlayer {
       if (moveLeft.some(k => window.keys && window.keys[k])) dx = -1;
       if (moveRight.some(k => window.keys && window.keys[k])) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
-      this.x += dx * this.speed * (this.speedBuff || 1) * dt * 60;
-      this.y += dy * this.speed * (this.speedBuff || 1) * dt * 60;
+      // W4 SQUARE (Task E): move speed ×0.85 while the LMB charge is held —
+      // the cost of carrying a charge; released (or cancelled) instantly
+      // restores full speed. Deterministic — no rng.
+      const chargeSlow = this.pistolCharging ? 0.85 : 1;
+      this.x += dx * this.speed * (this.speedBuff || 1) * chargeSlow * dt * 60;
+      this.y += dy * this.speed * (this.speedBuff || 1) * chargeSlow * dt * 60;
     }
 
     // Clamp to arena
     this.x = clamp(this.x, this.size / 2, W - this.size / 2);
     this.y = clamp(this.y, this.size / 2, H - this.size / 2);
 
-    // Optional natural HP regen
-    if (this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + 0.02);
-
-    // Aim toward mouse when not dashing
-    if (!this.dashing) {
-      this.angle = Math.atan2(
-        (window.mouseY || H / 2) - this.y,
-        (window.mouseX || W / 2) - this.x
-      );
+    // Delayed swing hit: damage lands at the end of the windup (~0.08s in).
+    // No attackDuration guard: a large dt may decay the whole swing in one
+    // frame, and the pending hit must still resolve.
+    if (!this.swingHitDone) {
+      const elapsed = this.swingDuration - this.attackDuration;
+      if (elapsed >= KatanaPlayer.WINDUP) {
+        this._applySwingHit();
+        this.swingHitDone = true;
+      }
     }
 
-    // Value-based size growth
+    // W1 "!" Factorial Burst windup: fires on expiry; if the player took
+    // damage during the windup it fires at 50% (no cancel).
+    if (this.burstWindup > 0) {
+      this.burstWindup -= dt;
+      if (this.burstWindup <= 0) {
+        this.burstWindup = 0;
+        this._fireBurst(this.hp < this.burstStartHp);
+      }
+    }
+
+    // Natural HP regen — dt-normalized; frozen during hitstop / counter
+    // slow-mo and while UNDEFINED BLEED is active (state.permanentShrink —
+    // set by main.js Task E at wave ≥ 80, reset in initGame).
+    if (this.hp < this.maxHp && state.hitstop <= 0 && state.perfectDodgeTimeDilation <= 0 && !state.permanentShrink) {
+      this.hp = Math.min(this.maxHp, this.hp + KatanaPlayer.REGEN * dt * 60);
+    }
+
+    // Aim toward mouse when not dashing; locked during a swing windup so the
+    // arc direction is a commitment (the burst windup locks its cast aim too)
+    if (!this.dashing) {
+      if (this.burstWindup > 0) {
+        this.angle = this.burstAim;
+      } else {
+        const windupLock = !this.swingHitDone && this.attackDuration > KatanaPlayer.SWING_ACTIVE;
+        if (windupLock) {
+          this.angle = this.slashAngle;
+        } else {
+          this.angle = Math.atan2(
+            (window.mouseY || H / 2) - this.y,
+            (window.mouseX || W / 2) - this.x
+          );
+        }
+      }
+    }
+
+    // Value-based size growth — value contribution to the hitbox is capped
     this.size = this.baseSize + Math.min(this.value * 0.3, 60);
 
     // Slash visual active flag
     this.slashActive = this.attackDuration > 0;
 
     // Fade dash trail
-    this.dashTrail = this.dashTrail.filter(g => { g.alpha -= dt * 3; return g.alpha > 0; });
+    this.dashTrail = this.dashTrail.filter(g => { g.alpha -= dt * 3.5; return g.alpha > 0; });
+
+    // W3 √ Root Reel tether ages out (~0.3s life, then the draw no-ops)
+    if (this.reelTether) {
+      this.reelTether.t -= dt;
+      if (this.reelTether.t <= 0) this.reelTether = null;
+    }
+
+    // Feedback timers
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.5);
+    this.landTimer = Math.max(0, this.landTimer - dt);
   }
 
   // ── Combat ──────────────────────────────────────────────────────────────
 
+  // Shared damage multiplier for the 3 katana-player damage sites (pistol,
+  // sword, counter). Task E mirrors it at the dash-contact site in main.js.
+  // `enemy` is optional: only the per-enemy buffs (√ root, ÷ field) use it.
+  _damageMult(enemy) {
+    let mult = (this.dmgBuff || 1) * (this.charCfg && this.charCfg.doubleDmg ? 2 : 1);
+    if (this.charCfg && this.charCfg.eternalCombo) {
+      mult *= 1 + Math.min(state.combo, 50) * 0.01;
+    }
+    if (this.charCfg && this.charCfg.factorial) {
+      // factStack 0→1×, 1→1!, 2→2!, 3→6, 4→24 (cap)
+      mult *= [1, 1, 2, 6, 24][this.factStack] || 1;
+    }
+    if (this.charCfg && this.charCfg.intgMod3) {
+      // ℤ Integers: base damage ×0.9
+      mult *= 0.9;
+    }
+    // 0̸ NaN: chaos damage roll ×rng(0.4–1.8) — mean 1.1 (range midpoint).
+    // Formula: 0.4 + rng() × 1.4. rng() ONLY (seed-deterministic — the W7
+    // determinism canary); unseeded randomness is forbidden in sim multipliers.
+    // Applied on every char damage site (pistol, sword, counter) exactly like
+    // the 'inf'/'fact' mults above — one rng draw per hit target.
+    if (state.selectedChar === 'nan') {
+      mult *= rand(0.4, 1.8);
+    }
+    if (this.x10BuffTimer > 0) mult *= 1.4;
+    // √2 Radical: base ×0.75, and consecutive hits on the SAME enemy ramp
+    // ×1.414 per hit (cap ×4 stacks = ×0.75 × 1.414⁴ = ×3 total). The first
+    // hit on an enemy uses stack 0 (×0.75 × 1); hitting ANY other enemy
+    // resets the target and the stack. The idle reset lives in update().
+    if (this.charCfg && this.charCfg.rootRamp) {
+      mult *= KatanaPlayer.ROOT_BASE;
+      if (enemy && !enemy.dead) {
+        this.rootIdleTimer = KatanaPlayer.ROOT_IDLE;
+        if (this.rootTarget !== enemy) {
+          this.rootTarget = enemy;
+          this.rootStacks = 0;
+        }
+        mult *= Math.pow(KatanaPlayer.ROOT_RAMP, this.rootStacks);
+        this.rootStacks = Math.min(this.rootStacks + 1, KatanaPlayer.ROOT_MAX_STACKS);
+      }
+    }
+    if (enemy && !enemy.dead) {
+      if (this.divFieldTimer > 0 && Math.hypot(enemy.x - this.x, enemy.y - this.y) < 250) {
+        mult *= 1.5;
+      }
+      if (this.rootBuffTimer > 0) {
+        const n = (this.hitCounts.get(enemy) || 0) + 1;
+        this.hitCounts.set(enemy, n >= 4 ? 0 : n);
+        if (n >= 4) mult *= 2.5;
+      }
+    }
+    return mult;
+  }
+
+  // 0̸ NaN: cooldown chaos ×rng(0.7–1.3) — mean 1.0 (range midpoint).
+  // Formula: 0.7 + rng() × 0.6. Applied at the sword/pistol cooldown SET
+  // sites (scale the value at set-time); dash keeps its base cooldown.
+  // rng() ONLY (seed-deterministic); identity for every other char so the
+  // exact base-cooldown assertions elsewhere stay exact.
+  _chaosCooldown(base) {
+    if (state.selectedChar === 'nan') return base * rand(0.7, 1.3);
+    return base;
+  }
+
+  // ∫ Integral: queue a 3s burn DoT at 10% of the hit's damage.
+  _queueBurn(enemy, dmg) {
+    if (this.integralBuffTimer > 0 && enemy && !enemy.dead) {
+      this.burnQueue.push({ enemy, dps: dmg * 0.1, t: 3 });
+    }
+  }
+
+  // ℤ Integers: per-enemy mod-3 hit counter — every 3rd direct hit on the
+  // SAME enemy fires the 110px AoE burst. Target switch or 0.8s idle resets
+  // (mirrors the √2 root cadence). Called only from the direct weapon sites
+  // (sword/pistol/counter) — burst/DoT/skill damage never re-arms the
+  // counter, so bursts can never chain into bursts.
+  _trackIntgHit(enemy) {
+    if (!(this.charCfg && this.charCfg.intgMod3)) return;
+    if (enemy.dead) return;
+    if (this.intgLastTarget && this.intgLastTarget !== enemy) {
+      this.intgHits.clear();
+    }
+    this.intgLastTarget = enemy;
+    this.intgIdleTimer = 0.8;
+    const n = (this.intgHits.get(enemy) || 0) + 1;
+    if (n >= 3) {
+      this.intgHits.set(enemy, 0);
+      this._applyMod3Burst(enemy);
+    } else {
+      this.intgHits.set(enemy, n);
+    }
+  }
+
+  // ℤ Integers mod-3 burst: 110px AoE at the target — 0.25× the target's
+  // maxHp, capped at 60 + 0.4×effectiveValue — damaging OTHER enemies from
+  // the pre-burst snapshot (never the target, never mid-loop spawn mutation).
+  // Deterministic: no rng, no Date.now. The `≡ 0 (mod 3)` pop is a plain
+  // FloatingText (textScale-aware via FloatingText).
+  _applyMod3Burst(target) {
+    const eff = effectiveValue(this.value);
+    const dmg = Math.min(0.25 * target.maxHp, 60 + 0.4 * eff);
+    for (const e of [...state.enemies]) {
+      if (e.dead || e === target) continue;
+      if (Math.hypot(e.x - target.x, e.y - target.y) < 110 + (e.size || 10) * 0.5) {
+        e.takeDamage(dmg, this, 'mod3');
+        this._healLifesteal(dmg);
+      }
+    }
+    state.particles.push(new ExpandingRing(target.x, target.y, '#d4a017'));
+    state.floatingTexts.push(new FloatingText(
+      target.x, target.y - (target.size || 10) - 25,
+      '≡ 0 (mod 3)', '#d4a017', 0.9, null, 18
+    ));
+  }
+
+  // φ Phi: lifesteal consume point — heals `lifestealPct` (0.382 for φ) of
+  // the damage dealt, capped at maxHp. No-op for every other character
+  // (lifestealPct defaults to 0 in the constructor). The existing per-kill
+  // heal in enemy.js die() (maxHp × lifestealPct) is untouched.
+  _healLifesteal(dmg) {
+    if (this.lifestealPct > 0 && dmg > 0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + dmg * this.lifestealPct);
+    }
+  }
+
   shootPistol(angle) {
+    // W4 SQUARE (Task E): a plain tap is a tier-1 shot — the charged path is
+    // the single implementation (chargeSec 0 → tier 1, byte-identical rng
+    // stream to the pre-W7 behavior: 4 muzzle draws, then _damageMult per
+    // hit).
+    return this.fireChargedPistol(angle, 0);
+  }
+
+  // W4 SQUARE (Task E): the charged pistol — one hitscan on release, damage
+  // scaled by the charge tier. Tiers: < 0.3s → ×1 (tap), 0.3–0.6s → ×2,
+  // ≥ 0.6s → ×4 (charge seconds cap at 1.0 in main.js — full charge).
+  // Tiers 2+ PENETRATE: the hitscan hits every enemy along the line (sorted
+  // by distance, beam drawn to the farthest hit); the beam is thicker
+  // (3/6/9px). Per-hit effects mirror the tap path (lifesteal, intg, burn,
+  // partial, finisher); the shared _damageMult applies per enemy so char
+  // mults/chaos hold. Muzzle draws are identical for every tier (4), so the
+  // rng stream stays deterministic per shot. Dash does NOT cancel the charge
+  // (the release still fires — dash-cancel disabled per W7 spec).
+  fireChargedPistol(angle, chargeSec) {
     if (this.perfectDodgeWindow > 0) {
       if (this.executeCounter(angle)) return true;
     }
     if (this.pistolCooldown > 0) return false;
-    this.pistolCooldown = KatanaPlayer.PISTOL_CD;
+    this.pistolCooldown = this._chaosCooldown(KatanaPlayer.PISTOL_CD);
+
+    const tier = chargeSec >= 0.6 ? 4 : chargeSec >= 0.3 ? 2 : 1;
+
+    // W5 ≠ Mismatch (Task D): an armed nextShotUnequal flag (counter kill)
+    // is consumed the moment the shot fires — hit or miss — and the primary
+    // hit ignores shields + imaginary mid-phase intangibility.
+    const ignoreShield = !!state.nextShotUnequal;
+    state.nextShotUnequal = false;
 
     const muzzleLen = this.size * 0.3;
     const muzzleX = this.x + Math.cos(angle) * muzzleLen;
@@ -202,9 +622,10 @@ export class KatanaPlayer {
       ));
     }
 
-    // hitscan to first enemy along angle
+    // hitscan along angle: collect EVERY enemy on the line (tier 1 keeps the
+    // classic nearest-only behavior; tiers 2+ penetrate the full line).
     const range = 600;
-    let nearest = null, nearestProj = Infinity;
+    const hits = [];
     for (const enemy of state.enemies) {
       if (enemy.dead) continue;
       const dx = enemy.x - muzzleX;
@@ -212,65 +633,247 @@ export class KatanaPlayer {
       const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
       if (proj > 0 && proj < range) {
         const perp = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
-        if (perp < enemy.size * 0.6 + 6 && proj < nearestProj) {
-          nearestProj = proj;
-          nearest = enemy;
-        }
+        if (perp < enemy.size * 0.6 + 6) hits.push({ enemy, proj });
       }
     }
+    hits.sort((a, b) => a.proj - b.proj);
+    const lineHits = tier >= 2 ? hits : hits.slice(0, 1);
+    const farthest = lineHits.length ? lineHits[lineHits.length - 1].enemy : null;
 
-    const beamEndX = nearest ? nearest.x : muzzleX + Math.cos(angle) * range;
-    const beamEndY = nearest ? nearest.y : muzzleY + Math.sin(angle) * range;
-    state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', 3));
+    const beamEndX = farthest ? farthest.x : muzzleX + Math.cos(angle) * range;
+    const beamEndY = farthest ? farthest.y : muzzleY + Math.sin(angle) * range;
+    // W4 (Task E): beam thickness by tier — 3 (tap) / 6 (×2) / 9 (×4).
+    const beamWidth = tier === 1 ? 3 : tier === 2 ? 6 : 9;
+    state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', beamWidth));
 
     playGun();
+    Camera.kick(2, angle + Math.PI); // recoil pushes against the shot direction
 
-    if (nearest) {
-      const mult = (this.dmgBuff || 1) * (this.charCfg && this.charCfg.doubleDmg ? 2 : 1);
-      const dmg = (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * mult;
-      nearest.takeDamage(dmg, this);
-      playHit();
-      if (nearest.dead) {
+    let landedAny = false;
+    let partialApplied = false;
+    for (const { enemy } of lineHits) {
+      const dmg = (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * this._damageMult(enemy) * tier;
+      const landed = enemy.takeDamage(dmg, this, undefined, ignoreShield);
+      if (landed !== false) {
+        landedAny = true;
+        this._healLifesteal(dmg);
+        this._trackIntgHit(enemy);
+      }
+      this._queueBurn(enemy, dmg);
+      if (!partialApplied && this.partialHits > 0) {
+        enemy.takeDamage(dmg * 0.5, this);
+        this.partialHits--;
+        partialApplied = true;
+      }
+      if (enemy.dead) {
         this.killCounter++;
-        this.spawnKillFinisher(nearest.x, nearest.y);
+        this.spawnKillFinisher(enemy.x, enemy.y);
       }
     }
+    if (landedAny) playHit();
     return true;
   }
 
+  // R2 ROUND UP (Task E): the cash-out — a 200px burst at the player dealing
+  // 40 + 0.3×effectiveValue (base) to every enemy inside, scaled per-enemy
+  // by the shared _damageMult (char mults / chaos hold, exactly like the
+  // pistol). The +20 heal + 'ROUND UP +20 HP' text is the SHARED milestone
+  // path (main.js _applyRoundUpHeal — the combo-25 Set guard fires it once,
+  // so the cashout can never double-heal); the internal 8s cd is set by
+  // main.js. PURE: no rng here — deterministic per rng() stream.
+  roundUpCashout() {
+    const dmg = 40 + 0.3 * effectiveValue(this.value);
+    for (const e of [...state.enemies]) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - this.x, e.y - this.y) < 200 + (e.size || 10) * 0.5) {
+        e.takeDamage(dmg * this._damageMult(e), this, 'roundup');
+      }
+    }
+    state.particles.push(new ExpandingRing(this.x, this.y, '#111'));
+    state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 40, 'ROUND UP!', '#111', 1.2, null, 24, true));
+  }
+
   swingSword(angle) {
-    if (this.perfectDodgeWindow > 0) {
+    if (this.perfectDodgeWindow > 0 && this.nearEnemyDuringDash && !this.nearEnemyDuringDash.dead) {
       if (this.executeCounter(angle)) return true;
     }
-    if (this.swordCooldown > 0) return false;
-    this.swordCooldown = KatanaPlayer.SWORD_CD;
-    this.attackDuration = 0.28;
-    this.slashAngle = angle;
+    if (this.swordCooldown > 0) {
+      this.bufferedSword = { angle };
+      this.bufferedSwordAge = Math.max(0.3, this.swordCooldown);
+      return false;
+    }
+    return this._doSwing(angle);
+  }
+
+  _doSwing(angle) {
+    // Combo timeout is tracked in gameplay seconds by update(), not wall time.
+    if (this.lastSwingTime > KatanaPlayer.COMBO_TIMEOUT) this.comboStep = 1;
+    const step = this.comboStep;
+    // step 2 sweeps the reverse 180° arc; step 3 is the 360° finisher
+    const center = step === 2 ? angle + Math.PI : angle;
+    this.currentStep = step;
+    this.comboStep = step; // current step until the hit resolves
+    this.swordCooldown = this._chaosCooldown(step === 3 ? KatanaPlayer.SWORD_CD : KatanaPlayer.STEP_LOCK);
+    this.swingDuration = KatanaPlayer.SWING_DURATION;
+    this.attackDuration = this.swingDuration;
+    this.slashAngle = center;
+    this.slashActive = true;
+    this.swingHitDone = false;
+    this.lastSwingTime = 0;
 
     if (typeof playSlash === 'function') playSlash();
     else playHitConfirm(1);
 
-    state.particles.push(new SlashTrail(this.x, this.y, angle, this.slashRadius, 1.2, '#00e5ff'));
+    // Animated sweep trail tracing this step's arc
+    state.particles.push(new SlashTrail(
+      this.x, this.y, center, this.slashRadius,
+      KatanaPlayer.STEP_ARC[step - 1],
+      step === 3 ? '#ffd700' : '#00e5ff', 0.3
+    ));
+    return true;
+  }
 
-    // full 360° hit test: every non-dead enemy within radius, once per swing
+  _applySwingHit() {
+    const step = this.currentStep;
     const r = this.slashRadius;
+    // π Pi (Task A): the sword is the fallback weapon — ×0.85 damage, and a
+    // 20% step-lock: the swing locks up entirely (no damage, the combo does
+    // NOT advance; the wheel stays the weapon). One rng() draw per swing.
+    const piWheel = !!(this.charCfg && this.charCfg.piWheel);
+    if (piWheel && rng() < KatanaPlayer.PI_STEP_LOCK_CHANCE) {
+      return false;
+    }
+    // π Circumference: while the buff is up, every step sweeps the full 360°
+    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : KatanaPlayer.STEP_ARC[step - 1];
+    const center = this.slashAngle;
+    const baseDmg = KatanaPlayer.STEP_DMG[step - 1] + effectiveValue(this.value) * 0.2;
     let hit = false;
+    let killedAny = false;
     for (const enemy of [...state.enemies]) {
       if (enemy.dead) continue;
       const d = Math.hypot(enemy.x - this.x, enemy.y - this.y);
       if (d < r + enemy.size * 0.5) {
-        const mult = (this.dmgBuff || 1) * (this.charCfg && this.charCfg.doubleDmg ? 2 : 1);
-        const dmg = (KatanaPlayer.SWORD_DMG + effectiveValue(this.value) * 0.2) * mult;
-        enemy.takeDamage(dmg, this);
-        playHit();
-        hit = true;
-        if (enemy.dead) {
-          this.killCounter++;
-          this.spawnKillFinisher(enemy.x, enemy.y);
+        const ang = Math.atan2(enemy.y - this.y, enemy.x - this.x);
+        let diff = Math.abs(ang - center) % (Math.PI * 2);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        // step 3 (2π) hits everything; steps 1-2 are ±90° around the center
+        if (sweep >= Math.PI * 2 || diff <= sweep / 2) {
+          const dmg = baseDmg * this._damageMult(enemy) * (piWheel ? KatanaPlayer.PI_SWORD_MULT : 1);
+          const landed = enemy.takeDamage(dmg, this);
+          if (landed !== false) {
+            hit = true;
+            state.particles.push(new HitSpark(enemy.x, enemy.y, dmg, step === 3 ? '#ffd700' : '#00e5ff', step === 3 ? 1.6 : 1));
+            this._queueBurn(enemy, dmg);
+            // ℤ mod-3 counter + φ lifesteal (primary hit only; the ∂ partial
+            // second hit below never re-arms the counter or double-heals).
+            this._healLifesteal(dmg);
+            this._trackIntgHit(enemy);
+            // ∂ Partial Derivative: this attack also applies a 50% second hit
+            if (this.partialHits > 0) {
+              enemy.takeDamage(dmg * 0.5, this);
+            }
+            if (step === 3 && !enemy.dead) {
+              enemy.x += Math.cos(ang) * KatanaPlayer.FINISHER_KNOCKBACK;
+              enemy.y += Math.sin(ang) * KatanaPlayer.FINISHER_KNOCKBACK;
+            }
+            if (enemy.dead) {
+              killedAny = true;
+              this.killCounter++;
+              this.spawnKillFinisher(enemy.x, enemy.y);
+              // W6 finisherKill hook (Task C): exactly-once per step-3 kill —
+              // the swing loop visits each enemy once (dead enemies skip at
+              // the top; swingHitDone guards re-entry), so this block runs at
+              // most once per enemy per finisher. Emitted AFTER the kill
+              // resolves (enemy.dead is set by die() inside takeDamage).
+              // Deterministic, no rng. Task E's listener factorizes enemy.value.
+              if (step === 3) {
+                hooks.emit('finisherKill', { enemy, dmg });
+              }
+            }
+          }
         }
       }
     }
+    if (hit) {
+      // ∂: one charge consumed per attack that lands
+      if (this.partialHits > 0) this.partialHits--;
+      state.hitstop = Math.max(state.hitstop || 0, KatanaPlayer.STEP_HITSTOP[step - 1]);
+      state.screenShake = Math.max(state.screenShake || 0, step === 3 ? 2 : 1);
+      Camera.kick(step === 3 ? 4 : 2.5, center);
+      // Finisher momentum: a step-3 that kills chains back into step 2
+      // (2→3→2→3 at the 0.5s STEP_LOCK cadence); otherwise the combo
+      // resolves back to step 1. Conditional-on-kill only — never changes
+      // damage numbers, so sustained boss DPS is untouched.
+      if (step === 3) {
+        this.comboStep = killedAny ? 2 : 1;
+      } else {
+        this.comboStep = step + 1;
+      }
+    } else {
+      // Missed step: combo resets to step 1 (F! stack resets here too)
+      this.comboStep = 1;
+      if (this.charCfg && this.charCfg.factorial) this.factStack = 0;
+    }
     return hit;
+  }
+
+  // ── π Pi wheel (Task A) ──────────────────────────────────────────────────
+  // A circumference arc spins at 2 rev/s at radius 70+0.2eff. Enemies whose
+  // distance falls inside the band AND whose angle lies within the arc's
+  // sweep take 10+0.15eff, once per 0.33s per enemy (per-enemy last-hit
+  // times in piWheelLastHit, clocked by state.gameTime so the cd survives
+  // multiple sweeps). Fully deterministic: ZERO rng draws.
+  _updatePiWheel(dt) {
+    this.piWheelAngle = (this.piWheelAngle + KatanaPlayer.PI_WHEEL_REV * Math.PI * 2 * dt) % (Math.PI * 2);
+    const eff = effectiveValue(this.value);
+    const radius = KatanaPlayer.PI_WHEEL_RADIUS + KatanaPlayer.PI_WHEEL_RADIUS_SCALE * eff;
+    const dmg = KatanaPlayer.PI_WHEEL_DMG + KatanaPlayer.PI_WHEEL_DMG_SCALE * eff;
+    const band = KatanaPlayer.PI_WHEEL_HALF_ARC;
+    for (const enemy of state.enemies) {
+      if (enemy.dead) { this.piWheelLastHit.delete(enemy); continue; }
+      const last = this.piWheelLastHit.get(enemy);
+      if (last !== undefined && state.gameTime - last < KatanaPlayer.PI_WHEEL_CD) continue;
+      const d = Math.hypot(enemy.x - this.x, enemy.y - this.y);
+      if (Math.abs(d - radius) > (enemy.size || 0) * 0.5 + 8) continue;
+      const ang = Math.atan2(enemy.y - this.y, enemy.x - this.x);
+      let diff = Math.abs(ang - this.piWheelAngle) % (Math.PI * 2);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff <= band) {
+        this.piWheelLastHit.set(enemy, state.gameTime);
+        enemy.takeDamage(dmg, this);
+      }
+    }
+  }
+
+  _drawPiWheel() {
+    const eff = effectiveValue(this.value);
+    const radius = KatanaPlayer.PI_WHEEL_RADIUS + KatanaPlayer.PI_WHEEL_RADIUS_SCALE * eff;
+    const half = KatanaPlayer.PI_WHEEL_HALF_ARC;
+    const ts = state.textScale || 1;
+    // accessibilityMode: thinner, dimmer arc — the damage is unchanged.
+    const a11y = !!state.accessibilityMode;
+    ctx.save();
+    ctx.translate(this.x, this.y - this.z);
+    ctx.rotate(this.piWheelAngle);
+    ctx.strokeStyle = a11y ? 'rgba(0,229,255,0.35)' : 'rgba(0,229,255,0.9)';
+    ctx.lineWidth = (a11y ? 2 : 6) * ts;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, -half, half);
+    ctx.stroke();
+    ctx.font = `bold ${13 * ts}px "Times New Roman", serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7fdbff';
+    ctx.fillText('\u03c0', radius + 10, 0);
+    ctx.restore();
+  }
+
+  // ── √2 Radical HUD (Task A) ──────────────────────────────────────────────
+  // "√2×" + the ramp power as a unicode superscript: √2× (0), √2¹× (1),
+  // √2²× (2), √2³× (3), √2⁴× (4 = the ×3 cap). Pure function → testable.
+  rootHudText() {
+    const SUP = ['', '\u00b9', '\u00b2', '\u00b3', '\u2074'];
+    return '\u221a2' + (SUP[this.rootStacks] || '') + '\u00d7';
   }
 
   executeCounter(angle) {
@@ -284,16 +887,20 @@ export class KatanaPlayer {
         if (d < minDist) { minDist = d; target = e; }
       }
     }
-    if (!target) return false;
+    if (!target || target.dead) return false;
 
     this.perfectDodgeWindow = 0;
     state.perfectDodgeTimeDilation = 0;
 
-    const tAngle = Math.atan2(target.y - this.y, target.x - this.x);
-    this.x = clamp(target.x - Math.cos(tAngle) * 35, this.size, W - this.size);
-    this.y = clamp(target.y - Math.sin(tAngle) * 35, this.size, H - this.size);
+    // Teleport is capped: no yanking into a boss across the arena
+    const dist = Math.hypot(target.x - this.x, target.y - this.y);
+    if (dist <= KatanaPlayer.COUNTER_TELEPORT_RANGE) {
+      const tAngle = Math.atan2(target.y - this.y, target.x - this.x);
+      this.x = clamp(target.x - Math.cos(tAngle) * 35, this.size, W - this.size);
+      this.y = clamp(target.y - Math.sin(tAngle) * 35, this.size, H - this.size);
+    }
 
-    const counterDmg = KatanaPlayer.COUNTER_BASE + effectiveValue(this.value) * KatanaPlayer.COUNTER_SCALE;
+    const counterDmg = (KatanaPlayer.COUNTER_BASE + effectiveValue(this.value) * KatanaPlayer.COUNTER_SCALE) * this._damageMult(target);
 
     // gold cross lasers
     state.particles.push(new LaserTracer(this.x - 120, this.y - 120, this.x + 120, this.y + 120, '#ffd700', 8));
@@ -307,7 +914,20 @@ export class KatanaPlayer {
 
     state.floatingTexts.push(new FloatingText(target.x, target.y - target.size - 25, '⚡ COUNTER STRIKE!', '#ffd700', 1.5, null, 28, true));
 
-    target.takeDamage(counterDmg, this);
+    // W8 INVERSE (Task A): the counter damage is tagged with source 'counter'
+    // so f⁻¹ can detect the perfect-dodge path in enemy.takeDamage and fire
+    // its 1.5× retaliation shockwave. The ∂ partial second hit below keeps
+    // its default source — exactly ONE retaliation per counter execution.
+    const landed = target.takeDamage(counterDmg, this, 'counter');
+    if (landed !== false) {
+      this._healLifesteal(counterDmg);
+      this._trackIntgHit(target);
+    }
+    this._queueBurn(target, counterDmg);
+    if (this.partialHits > 0) {
+      target.takeDamage(counterDmg * 0.5, this);
+      this.partialHits--;
+    }
     state.combo = (state.combo || 0) + 3;
     state.comboTimer = 4.0;
 
@@ -323,7 +943,99 @@ export class KatanaPlayer {
     if (target.dead) {
       this.killCounter++;
       this.spawnKillFinisher(target.x, target.y);
+      // W5 ≠ Mismatch (Task D): a perfect-dodge COUNTER kill arms the next
+      // pistol shot to ignore shields + imaginary mid-phase intangibility.
+      state.nextShotUnequal = true;
     }
+    return true;
+  }
+
+  // ── W1 "!" Factorial Burst (key 'q') ─────────────────────────────────────
+  // 0.35s dt-based windup (aim-locked), then a 300px AoE for 20 + 3*spent
+  // where spent = min(floor(value*0.10), 50) — the value is the cost. If the
+  // player takes damage during the windup it still fires, at 50% damage.
+  factorialBurst() {
+    if (this.burstCooldown > 0 || this.burstWindup > 0) return false;
+    this.burstWindup = 0.35;
+    this.burstStartHp = this.hp;
+    this.burstAim = typeof state.aimAngle === 'number' ? state.aimAngle : this.angle;
+    if (typeof playSpecial === 'function') playSpecial();
+    return true;
+  }
+
+  _fireBurst(hurt) {
+    const spent = Math.min(Math.floor(this.value * 0.10), 50);
+    this.value -= spent;
+    const dmg = (20 + 3 * spent) * (hurt ? 0.5 : 1);
+    for (const e of [...state.enemies]) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - this.x, e.y - this.y) < 300 + (e.size || 10) * 0.5) {
+        e.takeDamage(dmg, this, 'burst');
+        // φ lifesteal applies to burst damage; the burst never feeds the
+        // ℤ mod-3 counter (skills don't re-arm the per-enemy counter).
+        this._healLifesteal(dmg);
+      }
+    }
+    // Task C's BurstRing carries the W1 visual (deterministic, seed-safe)
+    state.particles.push(new BurstRing(this.x, this.y, 300));
+    state.particles.push(new ExpandingRing(this.x, this.y, '#b8953a'));
+    state.floatingTexts.push(new FloatingText(
+      this.x, this.y - this.size - 40,
+      hurt ? 'FACTORIAL BURST! (50%)' : 'FACTORIAL BURST!',
+      '#b8953a', 1.2, null, 24, true
+    ));
+    this.burstCooldown = 8;
+  }
+
+  // ── W2 ÷ Divide & Conquer (key 'f') ──────────────────────────────────────
+  // Throws Task C's DivideGlyph projectile (marks divisorTimer on first hit).
+  divideShot(angle) {
+    if (this.divideCooldown > 0) return false;
+    this.divideCooldown = 6;
+    state.projectiles.push(new DivideGlyph(this.x, this.y, angle));
+    if (typeof playDivide === 'function') playDivide();
+    return true;
+  }
+
+  // ── W3 √ Root Reel (key 'r') ─────────────────────────────────────────────
+  // Yanks the nearest enemy within 240px (value ≤ 200) to 60px in front of
+  // the player: 10 + 0.1*eff damage + a 0.4s stagger (enemy slowTimer — the
+  // field was dead; wired in enemy.js update). Elites/bosses RESIST: no pull,
+  // no stagger, but still take the damage. CD 4s. Fully deterministic (no
+  // rng, no seeded randomness) — the tether draw is handled by effects.ReelTether.
+  rootReel() {
+    if (this.reelCooldown > 0) return false;
+    let target = null;
+    let bestD = Infinity;
+    for (const e of state.enemies) {
+      if (e.dead || e.dissolveTimer > 0) continue;
+      if (e.value > 200) continue;
+      const d = Math.hypot(e.x - this.x, e.y - this.y);
+      if (d <= 240 && d < bestD) {
+        bestD = d;
+        target = e;
+      }
+    }
+    if (!target) return false;
+    this.reelCooldown = 4;
+    const resist = target._class === 'elite' || target._class === 'boss' || target.type === 'boss' || target.isBoss;
+    if (!resist) {
+      const ang = Math.atan2(target.y - this.y, target.x - this.x);
+      const px = this.x + Math.cos(ang) * 60;
+      const py = this.y + Math.sin(ang) * 60;
+      this.reelTether = { x1: target.x, y1: target.y, x2: px, y2: py, t: 0.3 };
+      target.x = px;
+      target.y = py;
+      target.slowTimer = 0.4;
+    }
+    const dmg = 10 + effectiveValue(this.value) * 0.1;
+    const landed = target.takeDamage(dmg, this);
+    if (landed !== false) {
+      this._healLifesteal(dmg);
+      this._trackIntgHit(target);
+    }
+    this._queueBurn(target, dmg);
+    if (typeof playHit === 'function') playHit();
     return true;
   }
 
@@ -334,7 +1046,8 @@ export class KatanaPlayer {
     // two crossing laser tracers for extra flourish
     state.particles.push(new LaserTracer(x - 60, y - 60, x + 60, y + 60, '#ffd700', 3));
     state.particles.push(new LaserTracer(x - 60, y + 60, x + 60, y - 60, '#ffd700', 3));
-    for (let i = 0; i < 20; i++) {
+    state.particles.push(new HitSpark(x, y, 40, '#ffd700', 1.4));
+    for (let i = 0; i < 26; i++) {
       const a = rand(0, Math.PI * 2);
       const col = rng() < 0.5 ? '#ffd700' : '#ffffff';
       state.particles.push(new Particle(
@@ -343,6 +1056,7 @@ export class KatanaPlayer {
         rand(3, 7), col, rand(0.3, 0.7)
       ));
     }
+    state.screenShake = Math.max(state.screenShake || 0, 2);
     state.floatingTexts.push(new FloatingText(x, y - 30, 'FINISH', '#222', 0.6, null, 18));
   }
 
@@ -352,6 +1066,7 @@ export class KatanaPlayer {
     this.dashCooldown = KatanaPlayer.DASH_CD;
     this.dashTimer = KatanaPlayer.DASH_TIME;
     this.dashHitSet = new Set();
+    this.reflectionBudget = 3; // fresh budget per dash (consumed by enemy-projectile.js)
 
     const keys = window.keys || {};
     const kb = window.keyBindings || {};
@@ -373,6 +1088,7 @@ export class KatanaPlayer {
     }
     this.dashDir = { x: Math.cos(angle), y: Math.sin(angle) };
     playDash();
+    Camera.kick(2.5, angle);
     this.dashing = true;
     this.dashTrail.push({ x: this.x, y: this.y, alpha: 0.5 });
     this.invincible = Math.max(this.invincible, KatanaPlayer.DASH_IFRAME);
@@ -390,7 +1106,11 @@ export class KatanaPlayer {
     }
     if (closeEnemy) {
       this.nearEnemyDuringDash = closeEnemy;
-      this.perfectDodgeWindow = KatanaPlayer.PERFECT_DODGE_WINDOW;
+      // E4 (Task D): the counter window scales with the combo —
+      // Math.min(2.2, PERFECT_DODGE_WINDOW + 0.04 × state.combo), clamped at
+      // 2.2s at combo 25 (state.combo read at set-time). The static constant
+      // stays as the base term and for the slow-mo dilation below.
+      this.perfectDodgeWindow = Math.min(2.2, KatanaPlayer.PERFECT_DODGE_WINDOW + 0.04 * (state.combo || 0));
       state.perfectDodgeTimeDilation = KatanaPlayer.PERFECT_DODGE_WINDOW;
       playPerfectDodge();
       state.floatingTexts.push(new FloatingText(this.x, this.y - 40, '⚡ PERFECT DODGE!', '#ffd700', 1.0, null, 22, true));
@@ -421,6 +1141,26 @@ export class KatanaPlayer {
     this.jumping = true;
     this.vz = KatanaPlayer.JUMP_VZ;
     this.invincible = Math.max(this.invincible, KatanaPlayer.JUMP_IFRAME);
+    // dust kick at the feet
+    for (let i = 0; i < 6; i++) {
+      state.particles.push(new Particle(
+        this.x + rand(-14, 14), this.y + rand(-4, 4),
+        rand(-20, 20), rand(-30, -5),
+        rand(2, 4), '#bbb', rand(0.2, 0.4)
+      ));
+    }
+  }
+
+  _landingDust() {
+    // pop burst on touchdown
+    for (let i = 0; i < 8; i++) {
+      const a = rand(0, Math.PI * 2);
+      state.particles.push(new Particle(
+        this.x + rand(-12, 12), this.y + rand(-4, 4),
+        Math.cos(a) * rand(10, 34), Math.sin(a) * rand(4, 20) - 8,
+        rand(2, 5), '#aaa', rand(0.25, 0.5)
+      ));
+    }
   }
 
   // ── Damage ────────────────────────────────────────────────────────────────
@@ -432,6 +1172,8 @@ export class KatanaPlayer {
       dmg -= absorbed;
       if (dmg <= 0) return;
     }
+    // C5 F!: any real damage wipes the factorial stack
+    if (this.charCfg && this.charCfg.factorial) this.factStack = 0;
     if (this.charCfg && this.charCfg.valueHp) {
       this.value -= dmg;
       if (this.value < 0) {
@@ -450,6 +1192,11 @@ export class KatanaPlayer {
       }
     }
     this.invincible = 0.3;
+    // Hurt feedback: small hitstop + camera shake + brief red vignette
+    // (i-frame blink below in draw() is unchanged)
+    this.hurtFlash = KatanaPlayer.HURT_FLASH;
+    state.hitstop = Math.max(state.hitstop || 0, KatanaPlayer.HURT_HITSTOP);
+    state.screenShake = Math.max(state.screenShake || 0, KatanaPlayer.HURT_SHAKE);
     for (let i = 0; i < 10; i++) {
       state.particles.push(new Particle(
         this.x + rand(-15, 15), this.y + rand(-15, 15),
@@ -461,6 +1208,19 @@ export class KatanaPlayer {
 
   // ── Draw (reuses old Player aesthetic: bold serif '0' glyph + primitives) ─
   draw() {
+    // Ground shadow: shrinks with jump height so the Z-hop reads in 2D
+    if (this.z > 0 || this.jumping) {
+      const shr = Math.max(0.35, 1 - this.z / 140);
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.scale(shr, shr * 0.4);
+      ctx.fillStyle = `rgba(0,0,0,${0.12 * shr})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(this.x, this.y - this.z);
 
@@ -469,9 +1229,11 @@ export class KatanaPlayer {
     if (this.dashTrail && this.dashTrail.length > 0) {
       for (const ghost of this.dashTrail) {
         ctx.save();
-        ctx.globalAlpha = ghost.alpha;
-        ctx.fillStyle = '#999';
-        ctx.font = `bold ${fontSize}px "Times New Roman", serif`;
+        ctx.globalAlpha = ghost.alpha * 0.45;
+        ctx.fillStyle = '#00e5ff';
+        ctx.shadowColor = '#00e5ff';
+        ctx.shadowBlur = 10;
+        ctx.font = `bold ${fontSize * (ghost.size || 1)}px "Times New Roman", serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('0', ghost.x - this.x, ghost.y - this.y);
@@ -538,6 +1300,16 @@ export class KatanaPlayer {
       ctx.fillText(`+${Math.floor(this.value)}`, 0, -this.size * 0.3);
     }
 
+    // √2 Radical HUD: ramp power shown above the value (√2× → √2⁴×), scaled
+    // with textScale like every other glyph; purely cosmetic.
+    if (this.charCfg && this.charCfg.rootRamp && this.rootStacks > 0) {
+      ctx.fillStyle = '#8a5cf6';
+      ctx.font = `${Math.max(10, fontSize * 0.25) * (state.textScale || 1)}px "Times New Roman", serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(this.rootHudText(), 0, -this.size * 0.5);
+    }
+
     ctx.font = `bold ${fontSize * (state.textScale || 1)}px "Times New Roman", "Georgia", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -547,9 +1319,19 @@ export class KatanaPlayer {
 
     ctx.save();
     if (this.slashActive) {
-      // body visibly twists during the 360° spin: squash-stretch wobble
-      const wob = Math.sin((1 - this.attackDuration / 0.28) * Math.PI);
-      ctx.scale(1 + wob * 0.18, 1 - wob * 0.18);
+      // body visibly twists during the swing: windup crouch → squash-stretch
+      const dur = this.swingDuration || KatanaPlayer.SWING_DURATION;
+      const progress = clamp(1 - this.attackDuration / dur, 0, 1);
+      if (progress < KatanaPlayer.WINDUP / dur) {
+        const p = progress * dur / KatanaPlayer.WINDUP;
+        ctx.scale(1 - 0.07 * (1 - p), 1 - 0.07 * (1 - p));
+      } else {
+        const wob = Math.sin(((progress * dur - KatanaPlayer.WINDUP) / KatanaPlayer.SWING_ACTIVE) * Math.PI);
+        ctx.scale(1 + wob * 0.18, 1 - wob * 0.18);
+      }
+    } else if (this.landTimer > 0) {
+      const lp = this.landTimer / 0.15;
+      ctx.scale(1 + lp * 0.12, 1 - lp * 0.12);
     } else if (!this.dashing) {
       const breathe = 1 + Math.sin(Date.now() * 0.003) * 0.015;
       ctx.scale(breathe, breathe);
@@ -584,29 +1366,66 @@ export class KatanaPlayer {
       ctx.fillText('◊', 0, -this.size * 0.35 + crownPulse);
     }
 
+    // Hurt vignette: brief red pulse centered on the player
+    if (this.hurtFlash > 0) {
+      const hf = this.hurtFlash / KatanaPlayer.HURT_FLASH;
+      ctx.save();
+      const hg = ctx.createRadialGradient(0, 0, this.size * 0.2, 0, 0, this.size * 2.2);
+      hg.addColorStop(0, `rgba(190,30,30,${0.28 * hf})`);
+      hg.addColorStop(1, 'rgba(190,30,30,0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore();
 
     if (this.slashActive) {
       ctx.save();
       ctx.translate(this.x, this.y - this.z);
-      // spin progress: full 2π over the 0.28s swing
-      const progress = 1 - this.attackDuration / 0.28;
-      const spin = this.slashAngle + progress * Math.PI * 2;
+      // sweep progress: active frames only (windup holds the blade at the start)
+      const dur = this.swingDuration || KatanaPlayer.SWING_DURATION;
+      const elapsed = dur - this.attackDuration;
+      const drawProgress = clamp((elapsed - KatanaPlayer.WINDUP) / KatanaPlayer.SWING_ACTIVE, 0, 1);
+      const step = this.currentStep || 1;
+      const sweep = KatanaPlayer.STEP_ARC[step - 1] || Math.PI * 2;
+      const start = this.slashAngle - sweep / 2;
+      const spin = start + sweep * drawProgress;
+      const isFinisher = step === 3;
 
       // sweep trail: translucent wedge from the swing start to the current blade
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, this.slashRadius, this.slashAngle, spin);
-      ctx.fillStyle = 'rgba(0,229,255,0.15)';
+      ctx.arc(0, 0, this.slashRadius, start, spin);
+      ctx.fillStyle = isFinisher ? 'rgba(255,215,0,0.16)' : 'rgba(0,229,255,0.15)';
       ctx.fill();
+
+      // φ Phi: golden-angle echo arc — the visible sweep is rotated a golden
+      // 137.5° off the hit center. COSMETIC ONLY: the wedge+blade above and
+      // the hit logic in _applySwingHit are untouched (this overlay is drawn
+      // on top and never used for hit detection). Draw-balanced, no rng.
+      if (state.selectedChar === 'phi') {
+        ctx.save();
+        const phiStart = this.slashAngle + KatanaPlayer.GOLDEN_ANGLE - sweep / 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.slashRadius, phiStart, phiStart + sweep * drawProgress);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(212,160,23,0.55)';
+        ctx.shadowColor = '#d4a017';
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // katana blade: bright steel edge sweeping from the hand (34px) outward
       ctx.save();
       ctx.rotate(spin);
       ctx.lineCap = 'round';
-      ctx.shadowColor = '#00e5ff';
+      ctx.shadowColor = isFinisher ? '#ffd700' : '#00e5ff';
       ctx.shadowBlur = 15;
-      ctx.strokeStyle = 'rgba(180,240,255,0.9)';
+      ctx.strokeStyle = isFinisher ? 'rgba(255,240,180,0.95)' : 'rgba(180,240,255,0.9)';
       ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.moveTo(34, 0);
@@ -622,5 +1441,15 @@ export class KatanaPlayer {
       ctx.restore();
       ctx.restore();
     }
+
+    // W3 √ Root Reel tether (Task D): brief √ tether line from the pulled
+    // enemy's pre-pull position to its reeled position, screen-space, drawn
+    // by effects.ReelTether (draw-balanced, rng-free). Ages out in update().
+    if (this.reelTether && this.reelTether.t > 0) {
+      ReelTether(this.reelTether.x1, this.reelTether.y1, this.reelTether.x2, this.reelTether.y2, this.reelTether.t);
+    }
+
+    // π Pi: the rotating circumference arc, drawn every frame on top.
+    if (this.charCfg && this.charCfg.piWheel) this._drawPiWheel();
   }
 }

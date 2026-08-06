@@ -84,4 +84,23 @@ describe('WASD Movement', () => {
     document.dispatchEvent(e2);
     expect(window.keys['a']).toBe(false);
   });
+
+  it('real keydown event moves the player (full browser path)', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    const startX = player.x;
+    player.update(0.016);
+    expect(player.x).toBeLessThan(startX);
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'a' }));
+  });
+
+  it('real WASD events move diagonally (full browser path)', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'd' }));
+    const x0 = player.x, y0 = player.y;
+    player.update(0.016);
+    expect(player.x).toBeGreaterThan(x0);
+    expect(player.y).toBeLessThan(y0);
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }));
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'd' }));
+  });
 });

@@ -1,4 +1,9 @@
-export function rng() { return window.rng ? window.rng() : Math.random(); }
+// The `window.rng !== rng` guard is the recursion backstop: game.js is a
+// classic script, so top-level declarations become window properties and
+// `window.rng` can BE this function (main.js:66's install guard replaces it,
+// but if anything ever re-points window.rng at this function, calling it
+// must not recurse forever — fall back to Math.random instead).
+export function rng() { return window.rng && window.rng !== rng ? window.rng() : Math.random(); }
 export function rand(min, max) { return rng() * (max - min) + min; }
 export function randInt(min, max) { return Math.floor(rand(min, max + 1)); }
 export function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }

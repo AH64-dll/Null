@@ -32,8 +32,9 @@ export class Pickup {
       ctx.fillText('⊕', 0, 0);
       ctx.shadowBlur = 0;
     } else {
+      const pickIcons = { hp: '+', sum: '\u2211', cplus: '+C', pic: '\u03c0' };
       ctx.fillStyle = this.type === 'hp' ? '#c44' : '#444';
-      ctx.fillText(this.type === 'hp' ? '+' : '∑', 0, 0);
+      ctx.fillText(pickIcons[this.type] || '\u2211', 0, 0);
     }
     const alpha = clamp(this.life / 2, 0, 1);
     ctx.globalAlpha = alpha;
@@ -152,7 +153,7 @@ export class Powerup {
     this.x = x; this.y = y;
     this.type = type;
     this.size = 16; this.alive = true; this.life = 6;
-    this.duration = 5;
+    this.duration = 8;
     this.bob = rand(0, Math.PI * 2);
   }
   update(dt) {
@@ -168,7 +169,11 @@ export class Powerup {
     ctx.globalAlpha = clamp(this.life / 2, 0, 1);
     ctx.font = `${22 * pulse * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const icons = { dmg: '×', speed: '→', shield: '⊡' };
+    const icons = {
+      dmg: '\u00d7', speed: '\u2192', shield: '\u22a1',
+      int: '\u222b', x10: '\u00d710', root: '\u221a', divField: '\u00f7',
+      limit: 'lim', partial: '\u2202',
+    };
     ctx.fillStyle = '#555';
     ctx.fillText(icons[this.type] || '?', 0, 0);
     ctx.globalAlpha = 1;

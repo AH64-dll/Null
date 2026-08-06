@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import mainSource from '../main.js?raw';
 import { BombProjectile, FloatingText } from '../effects.js';
 import { Boss } from '../boss.js';
 import { Camera } from '../camera.js';
@@ -7,6 +7,7 @@ import { Enemy } from '../enemy.js';
 import { state } from '../state.js';
 import { Player } from '../player.js';
 import { initGame } from '../main.js';
+import { rng } from '../utils.js';
 
 describe('C6: BombProjectile AoE damage to enemies', () => {
   beforeEach(() => {
@@ -172,7 +173,7 @@ describe('B8: flash renders above the background (screen pass)', () => {
   });
 
   it('main.js paints the flash in the screen pass after Camera.reset', () => {
-    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const src = mainSource;
     const resetIdx = src.indexOf('Camera.reset(ctx)');
     const flashFill = 'rgba(255,255,255,${state.flashAlpha})';
     const flashIdx = src.indexOf(flashFill);
@@ -186,13 +187,13 @@ describe('B8: flash renders above the background (screen pass)', () => {
 
 describe('Dodge slow-mo: black & white world, no radial webs', () => {
   it('removes the cream tint and radial web lines from the screen pass', () => {
-    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const src = mainSource;
     expect(src).not.toContain('rgba(245, 240, 230');
     expect(src).not.toContain('i < 24');
   });
 
   it('applies a grayscale canvas filter to the world draw during dilation', () => {
-    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const src = mainSource;
     const grayscaleIdx = src.indexOf("ctx.filter = 'grayscale(1)'");
     const drawIdx = src.indexOf('    draw();');
     const noneIdx = src.indexOf("ctx.filter = 'none'");
@@ -203,7 +204,7 @@ describe('Dodge slow-mo: black & white world, no radial webs', () => {
   });
 
   it('keeps a CRT scanline + blue-tint fallback in the screen pass', () => {
-    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const src = mainSource;
     const blueIdx = src.indexOf('rgba(80, 140, 255, 0.06)');
     const scanlineIdx = src.indexOf('rgba(0, 0, 0, 0.12)');
     const screenUIIdx = src.indexOf('drawScreenUI();');
@@ -289,5 +290,40 @@ describe('B3: explosive enemy AoE detonation', () => {
     state.player.hp = 70;
     e.explode();
     expect(state.player.hp).toBe(70);
+  });
+});
+
+describe('W5 runtime fix: classic-script window.rng self-shadow (infinite recursion)', () => {
+  // game.js is a CLASSIC script — its top-level `function rng` declaration is
+  // itself a window property, so at load `window.rng` IS the bundle's rng
+  // function. The main.js:66 fallback guard was `if (!window.rng)` which
+  // never fired (the shadow is truthy), so every rng() call recursed
+  // (window.rng() → rng() → … → "too much recursion"). Fixed with a name
+  // check on the guard + a self-reference backstop inside rng().
+  it('rng() falls back to Math.random when window.rng is the rng function itself (no recursion)', () => {
+    const orig = window.rng;
+    try {
+      window.rng = rng; // classic-script shadow simulation
+      const v = rng();
+      expect(typeof v).toBe('number');
+      expect(Number.isFinite(v)).toBe(true);
+    } finally {
+      window.rng = orig;
+    }
+  });
+
+  it('main.js installs the real fallback when window.rng is the rng shadow at load', async () => {
+    const orig = window.rng;
+    try {
+      window.rng = rng; // the shadow exists BEFORE the module graph loads
+      vi.resetModules();
+      await import('../main.js');
+      expect(window.rng).not.toBe(rng);
+      expect(window.rng.name).not.toBe('rng');
+      expect(typeof window.rng()).toBe('number');
+    } finally {
+      vi.resetModules();
+      window.rng = orig;
+    }
   });
 });

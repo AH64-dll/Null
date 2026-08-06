@@ -4,9 +4,12 @@ export const DEFAULT_KEYS = {
   moveLeft: ['a', 'arrowleft'],
   moveRight: ['d', 'arrowright'],
   gun: ['mouse1'],
-  sword: ['mouse2'],
+  sword: ['mouse3', 'mouse2'],
   dash: ['shift'],
   jump: [' '],
+  special: ['q'],
+  divide: ['f'],
+  reel: ['r'],
 };
 
 export const KEY_LABELS = {
@@ -18,4 +21,7 @@ export const KEY_LABELS = {
   sword: 'Attack (Sword)',
   dash: 'Dash',
   jump: 'Jump',
+  special: 'Special (! Burst)',
+  divide: 'Divide (\u00f7 Shot)',
+  reel: 'Reel (\u221a Pull)',
 };

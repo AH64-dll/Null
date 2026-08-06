@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import mainSource from '../main.js?raw';
 import { FloatingText } from '../effects.js';
 import { state } from '../state.js';
 
@@ -104,7 +104,7 @@ describe('FloatingText: bounded, stable kill-text layout', () => {
     run(60);
     expect(state.floatingTexts).toHaveLength(0);
 
-    const src = readFileSync(`${process.cwd()}/js/main.js`, 'utf8');
+    const src = mainSource;
     expect(src).toContain('state.floatingTexts.filter(f => { f.update(dt); return f.alive; })');
   });
 
