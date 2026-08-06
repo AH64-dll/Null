@@ -492,7 +492,10 @@ describe('3-step sword combo', () => {
 
   it('step 3 is a 230° finisher: 20 dmg in a wide arc, knockback, combo reset', () => {
     const p = makePlayer(0);
-    const front = makeEnemy(600, 350, 100);     // 0° — dead ahead
+    // OPERATORS (Wave B2): the default + stance knocks back on EVERY landed
+    // step (14px, FINISHER_KNOCKBACK), so the front enemy starts 20px closer
+    // to stay inside SLASH_RADIUS through the 3-step chain.
+    const front = makeEnemy(580, 350, 100);     // 0° — dead ahead
     const side = makeEnemy(500, 470, 100);      // 90° — inside the 115° half-sweep
     const behind = makeEnemy(400, 350, 100);    // 180° — outside the 230° arc
     state.enemies = [front, side, behind];
@@ -504,8 +507,8 @@ describe('3-step sword combo', () => {
     expect(front.hp).toBe(100 - KatanaPlayer.STEP_DMG[0] - KatanaPlayer.STEP_DMG[1] - KatanaPlayer.STEP_DMG[2]);
     expect(side.hp).toBe(100 - KatanaPlayer.STEP_DMG[2]); // 90° is outside the 110° steps, inside the 230° finisher
     expect(behind.hp).toBe(100); // the finisher is NOT a 360° spin
-    expect(front.x).toBeCloseTo(fx + KatanaPlayer.FINISHER_KNOCKBACK, 5); // pushed away (angle 0)
-    expect(side.x).toBeCloseTo(sx, 5);                                    // side knockback is vertical-only
+    expect(front.x).toBeCloseTo(fx + KatanaPlayer.FINISHER_KNOCKBACK * 3, 5); // + stance pushes every step (angle 0)
+    expect(side.x).toBeCloseTo(sx, 5);                                        // side knockback is vertical-only
     expect(p.comboStep).toBe(1);
     expect(state.hitstop).toBe(KatanaPlayer.STEP_HITSTOP[2]);
   });
@@ -540,7 +543,9 @@ describe('3-step sword combo', () => {
 
   it('hitstop scales per landed step: 0.03 / 0.05 / 0.08', () => {
     const p = makePlayer(0);
-    state.enemies = [makeEnemy(600, 350, 500), makeEnemy(400, 350, 500)];
+    // front starts 20px closer so the + stance's per-step knockback (14px)
+    // keeps it inside SLASH_RADIUS for all three steps (Wave B2 operators).
+    state.enemies = [makeEnemy(580, 350, 500), makeEnemy(400, 350, 500)];
     swingAndHit(p, 0); // step1 hits front
     expect(state.hitstop).toBe(0.03);
     state.hitstop = 0;

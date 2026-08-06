@@ -186,7 +186,9 @@ describe('ℤ Integers — mod-3 hit counter', () => {
 
   it('counter resets when the target switches', () => {
     const p = intgPlayer();
-    const a = enemy(10, 600, 350, 1000); // in front (aim 0)
+    // a starts 40px closer so the + stance knockback (14px/hit) keeps it in
+    // SLASH_RADIUS through the 5 swings this test lands (Wave B2 operators).
+    const a = enemy(10, 560, 350, 1000); // in front (aim 0)
     const b = enemy(10, 400, 350, 1000); // behind (aim π)
     state.enemies = [a, b];
 
@@ -209,7 +211,9 @@ describe('ℤ Integers — mod-3 hit counter', () => {
 
   it('counter resets after 0.8s idle', () => {
     const p = intgPlayer();
-    const t = enemy(10, 600, 350, 1000);
+    // t starts 40px closer so the + stance knockback (14px/hit) keeps it in
+    // SLASH_RADIUS through the 5 swings this test lands (Wave B2 operators).
+    const t = enemy(10, 560, 350, 1000);
     state.enemies = [t];
 
     swingOnce(p, 0);

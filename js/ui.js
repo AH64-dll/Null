@@ -4,6 +4,7 @@ import { CHARACTERS, isCharacterUnlocked } from '../data/characters.js';
 import { ENEMY_TYPES } from '../data/enemies.js';
 import { THEOREMS } from '../data/theorems.js';
 import { SHOP_ITEMS } from '../data/shop.js';
+import { getOperator } from '../data/operators.js';
 import { state } from './state.js';
 
 let lastDisplayedWave = 0;
@@ -26,6 +27,7 @@ const _hudCache = {
   waveText: null,
   scoreText: null,
   killsText: null,
+  stanceIndicator: null,
   panels: [],
 };
 let _hudCacheReady = false;
@@ -45,6 +47,7 @@ let _lastLowHp = null;
 let _lastWaveText = null;
 let _lastScoreText = null;
 let _lastKillsText = null;
+let _lastStanceText = null;
 // W6 (Task D): high-contrast class mirror of state.highContrast (declared in
 // state.js; SET + reset by main.js Task E from #high-contrast-toggle).
 let _lastHc = false;
@@ -60,6 +63,7 @@ function _initHudCache() {
   _hudCache.waveText = document.getElementById('hud-wave');
   _hudCache.scoreText = document.getElementById('hud-score');
   _hudCache.killsText = document.getElementById('hud-kills');
+  _hudCache.stanceIndicator = document.getElementById('stance-indicator');
   _hudCache.panels = _PANEL_IDS.map(id => document.getElementById(id));
   _hudCacheReady = true;
 }
@@ -187,6 +191,18 @@ export function updateHUD() {
   if (killsText !== _lastKillsText) {
     if (_hudCache.killsText) _hudCache.killsText.textContent = killsText;
     _lastKillsText = killsText;
+  }
+
+  // OPERATORS stance indicator (2026-08-06): all OWNED operator symbols with
+  // the active bracketed — `[+] − ×` — in the player's unlock order.
+  const stanceText = (p.operators || ['add']).map((id, i) => {
+    const op = getOperator(id);
+    const sym = op ? op.symbol : id;
+    return i === (p.activeOpIndex || 0) ? `[${sym}]` : sym;
+  }).join(' ');
+  if (stanceText !== _lastStanceText) {
+    if (_hudCache.stanceIndicator) _hudCache.stanceIndicator.textContent = stanceText;
+    _lastStanceText = stanceText;
   }
 
   // Boss HP bar: track the live boss (type 'boss' is unique to Boss

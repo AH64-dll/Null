@@ -5,11 +5,14 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, clamp, lerp, rng, effectiveValue } from './utils.js';
 import { Particle, SlashTrail, HitSpark, LaserTracer, ExpandingRing, FloatingText, BurstRing, DivideGlyph, ReelTether } from './effects.js';
-import { playDash, playGun, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide, playBlink } from './audio.js';
+import { playDash, playGun, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide, playBlink, playSelect, playBlock } from './audio.js';
 import { Camera } from './camera.js';
 import { state } from './state.js';
 import { hooks } from './hooks.js';
 import { CHARACTERS } from '../data/characters.js';
+import { getOperator } from '../data/operators.js';
+import { OperatorMissile, OperatorFragment, OperatorPellet, OperatorBlackHole, OperatorHomingBolt, opNearestEnemy } from './operator-projectiles.js';
+import { EnemyProjectile } from './enemy-projectile.js';
 
 // 0̸ NaN absorb chaos hook — W7 Task C contract (Task E wires the 1-line call
 // at the main.js absorb site; C does NOT edit main.js):
@@ -114,6 +117,19 @@ export class KatanaPlayer {
   static PI_WHEEL_HALF_ARC = 0.6;   // angular half-width of the drawn arc
   static PI_SWORD_MULT = 0.85;
   static PI_STEP_LOCK_CHANCE = 0.2;
+  // ── OPERATORS stances (2026-08-06 Wave B2) ──
+  // Sword deflect (ALL stances): during SWING_ACTIVE frames the blade
+  // destroys EnemyProjectiles within SLASH_RADIUS — steps 1-2 destroy 1 per
+  // swing, step 3 destroys up to 3 (Katana Zero bullet-deflect identity).
+  // The = Equalizer stance adds a PARRY window over the first 180ms of a
+  // swing: every EnemyProjectile within 120px is destroyed AND reflected
+  // back as a player-owned homing bolt, internal 0.9s cd.
+  static PARRY_WINDOW = 0.18;   // parry window from the swing start (s)
+  static PARRY_RADIUS = 120;    // parry reflect radius (px)
+  static PARRY_CD = 0.9;        // internal parry cooldown (s)
+  static PARRY_REFLECT_MULT = 0.5; // reflect bolt damage = projectile.value × this
+  static SWAP_CD = 0.35;        // stance swap cooldown (s)
+  static OP_SWORD_STEP3_BONUS = 120; // step-3 arc = swordArcDeg + 120 (cap 230°)
 
   constructor(charId) {
     const charCfg = CHARACTERS[charId] || CHARACTERS['0'];
@@ -234,6 +250,141 @@ export class KatanaPlayer {
     // π Pi wheel: rotating arc angle + per-enemy last-hit timestamps.
     this.piWheelAngle = 0;        // radians; 2 rev/s
     this.piWheelLastHit = new Map(); // enemy → state.gameTime of last hit
+
+    // ── OPERATORS stances (2026-08-06 Wave B2) ──
+    // math-symbol weapon stances: `operators` is the OWNED set (unlock order
+    // = data/operators.js ARRAY ORDER — the swap cycle and the HUD indicator
+    // rely on it), activeOpIndex points at the live stance.
+    this.operators = ['add'];
+    this.activeOpIndex = 0;
+    this.swapCooldown = 0;        // TAB stance-swap cooldown
+    this.parryCd = 0;             // = stance parry internal cooldown
+    this.deflectedCount = 0;      // sword-deflect kills this swing (budget by step)
+    this.subtractDrainThisVolley = 0; // − lifedrain heals landed this volley (cap 3)
+  }
+
+  // ── OPERATORS helpers ─────────────────────────────────────────────────────
+  // The active operator config (data/operators.js); unknown/missing ids fall
+  // back to the starter stance so a corrupt saved run can never lose the gun.
+  activeOperator() {
+    return getOperator(this.operators[this.activeOpIndex]) || getOperator('add');
+  }
+
+  // TAB: cycle the active stance over the OWNED operators. 0.35s swap
+  // cooldown prevents accidental double-swaps; FloatingText shows the symbol.
+  swapOperator() {
+    if (this.swapCooldown > 0 || this.operators.length < 2) return false;
+    this.swapCooldown = KatanaPlayer.SWAP_CD;
+    this.activeOpIndex = (this.activeOpIndex + 1) % this.operators.length;
+    const op = this.activeOperator();
+    state.floatingTexts.push(new FloatingText(
+      this.x, this.y - this.size - 30, op.symbol, '#111', 0.8, null, 26
+    ));
+    if (typeof playSelect === 'function') playSelect();
+    return true;
+  }
+
+  // Wave-milestone unlock (wave.js startWave): pushes the operator into the
+  // owned set (idempotent) and plays the banner. The 'TAB to swap stance'
+  // subtitle fires on the FIRST unlock only (wave 3).
+  unlockOperator(id) {
+    if (this.operators.includes(id)) return false;
+    this.operators.push(id);
+    const op = getOperator(id);
+    if (op) {
+      state.floatingTexts.push(new FloatingText(
+        W / 2, H / 2 - 80, `${op.symbol} ${op.name.toUpperCase()} UNLOCKED`, '#111', 1.6, null, 24
+      ));
+      if (typeof playSelect === 'function') playSelect();
+      if (this.operators.length === 2) {
+        state.floatingTexts.push(new FloatingText(
+          W / 2, H / 2 - 45, 'TAB to swap stance', '#555', 1.6, null, 14
+        ));
+      }
+    }
+    return true;
+  }
+
+  // Per-operator sword arcs: steps 1-2 use swordArcDeg, step 3 widens it by
+  // +120° capped at 230° (the default + stance reproduces 110/110/230 exactly).
+  _stepArcRad(step) {
+    const op = this.activeOperator();
+    const deg = step === 3 ? Math.min(op.swordArcDeg + KatanaPlayer.OP_SWORD_STEP3_BONUS, 230) : op.swordArcDeg;
+    return (deg * Math.PI) / 180;
+  }
+
+  // ÷ split-on-kill / missile fragments: 3 OperatorFragments at 0.4× dmg,
+  // deterministic ±0.5 rad offsets around `baseAngle`.
+  _spawnDivideFragments(x, y, dmg, baseAngle) {
+    for (let i = 0; i < 3; i++) {
+      const a = baseAngle + (i - 1) * 0.5;
+      state.projectiles.push(new OperatorFragment(x, y, a, dmg * 0.4));
+    }
+  }
+
+  // Small deterministic spark for a deflected/parried projectile (no rng).
+  _spawnDeflectSpark(x, y) {
+    const a = Math.atan2(y - this.y, x - this.x);
+    for (let i = 0; i < 3; i++) {
+      const sa = a + (i - 1) * 0.9;
+      state.particles.push(new Particle(
+        x, y, Math.cos(sa) * 2.5, Math.sin(sa) * 2.5, 2.5,
+        i % 2 === 0 ? '#999' : '#00e5ff', 0.25
+      ));
+    }
+  }
+
+  // Sword deflect + = stance parry, called every frame while a swing is in
+  // its active frames (see update()). Deterministic: scans state.projectiles
+  // in order, destroys up to the step budget, plays playBlock() per destroy.
+  // The = Equalizer parry (first PARRY_WINDOW of the swing, internal cd) runs
+  // FIRST: it destroys every EnemyProjectile within PARRY_RADIUS and spawns a
+  // player-owned OperatorHomingBolt (damage = value × 0.5) aimed at the
+  // nearest enemy. Deflect then destroys the rest (never reflecting) up to
+  // the per-swing budget: steps 1-2 → 1, step 3 → 3.
+  _deflectProjectiles() {
+    const elapsed = this.swingDuration - this.attackDuration;
+    const inActive = elapsed >= KatanaPlayer.WINDUP &&
+      elapsed < KatanaPlayer.WINDUP + KatanaPlayer.SWING_ACTIVE;
+    if (!inActive) return;
+
+    const op = this.activeOperator();
+
+    // = Equalizer parry window: first 180ms of the swing, 0.9s internal cd.
+    if (op.id === 'equals' && this.parryCd <= 0 && elapsed < KatanaPlayer.PARRY_WINDOW) {
+      let reflectedAny = false;
+      for (const proj of [...state.projectiles]) {
+        if (!(proj instanceof EnemyProjectile) || !proj.alive) continue;
+        if (Math.hypot(proj.x - this.x, proj.y - this.y) > KatanaPlayer.PARRY_RADIUS) continue;
+        proj.alive = false;
+        reflectedAny = true;
+        this._spawnDeflectSpark(proj.x, proj.y);
+        const target = opNearestEnemy(proj.x, proj.y);
+        if (target) {
+          const ang = Math.atan2(target.y - proj.y, target.x - proj.x);
+          state.projectiles.push(new OperatorHomingBolt(
+            proj.x, proj.y, ang, proj.value * KatanaPlayer.PARRY_REFLECT_MULT
+          ));
+        }
+      }
+      if (reflectedAny) {
+        this.parryCd = KatanaPlayer.PARRY_CD;
+        if (typeof playBlock === 'function') playBlock();
+      }
+    }
+
+    // Generic deflect (ALL stances): destroy-only, budget by combo step.
+    const budget = this.currentStep === 3 ? 3 : 1;
+    if (this.deflectedCount >= budget) return;
+    for (const proj of [...state.projectiles]) {
+      if (this.deflectedCount >= budget) break;
+      if (!(proj instanceof EnemyProjectile) || !proj.alive) continue;
+      if (Math.hypot(proj.x - this.x, proj.y - this.y) > KatanaPlayer.SLASH_RADIUS) continue;
+      proj.alive = false;
+      this.deflectedCount++;
+      this._spawnDeflectSpark(proj.x, proj.y);
+      if (typeof playBlock === 'function') playBlock();
+    }
   }
 
   update(dt) {
@@ -256,6 +407,8 @@ export class KatanaPlayer {
     this.divFieldTimer = Math.max(0, this.divFieldTimer - dt);
     this.limitBuffTimer = Math.max(0, this.limitBuffTimer - dt);
     this.piBuffTimer = Math.max(0, this.piBuffTimer - dt);
+    this.swapCooldown = Math.max(0, this.swapCooldown - dt);
+    this.parryCd = Math.max(0, this.parryCd - dt);
 
     // Counter window ends when the perfect-dodge window expires — NOT at dash
     // end (the window outlives the 0.12s dash by ~1.08s, so the RMB counter
@@ -428,6 +581,16 @@ export class KatanaPlayer {
         this._applySwingHit();
         this.swingHitDone = true;
       }
+    }
+
+    // OPERATORS sword deflect/parry (2026-08-06): during the SWING_ACTIVE
+    // frames the blade destroys EnemyProjectiles within SLASH_RADIUS (steps
+    // 1-2: 1 per swing, step 3: up to 3); the = stance adds a 180ms parry
+    // window at the swing start that reflects everything within 120px.
+    // Purely projectile-side — it never touches the mid-sweep hit resolution
+    // above or the enemy wedge test in _applySwingHit.
+    if (this.slashActive && this.attackDuration > 0) {
+      this._deflectProjectiles();
     }
 
     // W1 "!" Factorial Burst windup: fires on expiry; if the player took
@@ -640,13 +803,18 @@ export class KatanaPlayer {
       if (this.executeCounter(angle)) return true;
     }
     if (this.pistolCooldown > 0) return false;
-    this.pistolCooldown = this._chaosCooldown(KatanaPlayer.PISTOL_CD);
+    // OPERATORS (2026-08-06): the active stance owns the gun — its rechargeS
+    // replaces the pistol cooldown (the NaN chaos-cooldown wrapper is kept).
+    // For the default + stance rechargeS === PISTOL_CD, so this is identical.
+    const op = this.activeOperator();
+    this.pistolCooldown = this._chaosCooldown(op.rechargeS);
 
     const tier = chargeSec >= 0.6 ? 4 : chargeSec >= 0.3 ? 2 : 1;
 
     // W5 ≠ Mismatch (Task D): an armed nextShotUnequal flag (counter kill)
     // is consumed the moment the shot fires — hit or miss — and the primary
-    // hit ignores shields + imaginary mid-phase intangibility.
+    // hit ignores shields + imaginary mid-phase intangibility. Projectile
+    // stances carry it through the shared volley context below.
     const ignoreShield = !!state.nextShotUnequal;
     state.nextShotUnequal = false;
 
@@ -654,7 +822,7 @@ export class KatanaPlayer {
     const muzzleX = this.x + Math.cos(angle) * muzzleLen;
     const muzzleY = this.y + Math.sin(angle) * muzzleLen;
 
-    // muzzle flash (cyan)
+    // muzzle flash (cyan) — identical rng draws for every stance
     for (let i = 0; i < 4; i++) {
       const a = angle + rand(-0.3, 0.3);
       state.particles.push(new Particle(
@@ -664,55 +832,116 @@ export class KatanaPlayer {
       ));
     }
 
-    // hitscan along angle: collect EVERY enemy on the line (tier 1 keeps the
-    // classic nearest-only behavior; tiers 2+ penetrate the full line).
-    const range = 600;
-    const hits = [];
-    for (const enemy of state.enemies) {
-      if (enemy.dead) continue;
-      const dx = enemy.x - muzzleX;
-      const dy = enemy.y - muzzleY;
-      const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
-      if (proj > 0 && proj < range) {
-        const perp = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
-        if (perp < enemy.size * 0.6 + 6) hits.push({ enemy, proj });
-      }
-    }
-    hits.sort((a, b) => a.proj - b.proj);
-    const lineHits = tier >= 2 ? hits : hits.slice(0, 1);
-    const farthest = lineHits.length ? lineHits[lineHits.length - 1].enemy : null;
-
-    const beamEndX = farthest ? farthest.x : muzzleX + Math.cos(angle) * range;
-    const beamEndY = farthest ? farthest.y : muzzleY + Math.sin(angle) * range;
-    // W4 (Task E): beam thickness by tier — 3 (tap) / 6 (×2) / 9 (×4).
-    const beamWidth = tier === 1 ? 3 : tier === 2 ? 6 : 9;
-    state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', beamWidth));
-
     playGun();
     Camera.kick(2, angle + Math.PI); // recoil pushes against the shot direction
 
-    let landedAny = false;
-    let partialApplied = false;
-    for (const { enemy } of lineHits) {
-      const dmg = (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * this._damageMult(enemy) * tier;
-      const landed = enemy.takeDamage(dmg, this, undefined, ignoreShield);
-      if (landed !== false) {
-        landedAny = true;
-        this._healLifesteal(dmg);
-        this._trackIntgHit(enemy);
+    // ── OPERATORS dispatch ──────────────────────────────────────────────────
+    // beam (add): the existing hitscan path — byte-identical for the default
+    // stance (op.dmgMult 1.0 folds in as identity).
+    if (op.gunType === 'beam') {
+      // hitscan along angle: collect EVERY enemy on the line (tier 1 keeps
+      // the classic nearest-only behavior; tiers 2+ penetrate the full line).
+      const range = 600;
+      const hits = [];
+      for (const enemy of state.enemies) {
+        if (enemy.dead) continue;
+        const dx = enemy.x - muzzleX;
+        const dy = enemy.y - muzzleY;
+        const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
+        if (proj > 0 && proj < range) {
+          const perp = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
+          if (perp < enemy.size * 0.6 + 6) hits.push({ enemy, proj });
+        }
       }
-      this._queueBurn(enemy, dmg);
-      if (!partialApplied && this.partialHits > 0) {
-        enemy.takeDamage(dmg * 0.5, this);
-        this.partialHits--;
-        partialApplied = true;
+      hits.sort((a, b) => a.proj - b.proj);
+      const lineHits = tier >= 2 ? hits : hits.slice(0, 1);
+      const farthest = lineHits.length ? lineHits[lineHits.length - 1].enemy : null;
+
+      const beamEndX = farthest ? farthest.x : muzzleX + Math.cos(angle) * range;
+      const beamEndY = farthest ? farthest.y : muzzleY + Math.sin(angle) * range;
+      // W4 (Task E): beam thickness by tier — 3 (tap) / 6 (×2) / 9 (×4).
+      const beamWidth = tier === 1 ? 3 : tier === 2 ? 6 : 9;
+      state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', beamWidth));
+
+      let landedAny = false;
+      let partialApplied = false;
+      for (const { enemy } of lineHits) {
+        const dmg = op.dmgMult * (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * this._damageMult(enemy) * tier;
+        const landed = enemy.takeDamage(dmg, this, undefined, ignoreShield);
+        if (landed !== false) {
+          landedAny = true;
+          this._healLifesteal(dmg);
+          this._trackIntgHit(enemy);
+        }
+        this._queueBurn(enemy, dmg);
+        if (!partialApplied && this.partialHits > 0) {
+          enemy.takeDamage(dmg * 0.5, this);
+          this.partialHits--;
+          partialApplied = true;
+        }
+        if (enemy.dead) {
+          this.killCounter++;
+          this.spawnKillFinisher(enemy.x, enemy.y);
+        }
       }
-      if (enemy.dead) {
-        this.killCounter++;
-        this.spawnKillFinisher(enemy.x, enemy.y);
-      }
+      if (landedAny) playHit();
+      return true;
     }
-    if (landedAny) playHit();
+
+    // Non-beam stances: base volley damage = op.dmgMult × pistol base × tier;
+    // _damageMult applies PER ENEMY HIT inside each projectile class (exactly
+    // like the beam loop above). The shared `volley` context carries the
+    // ignoreShield flag and the one-∂-per-volley partial second hit.
+    const baseDmg = op.dmgMult * (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * tier;
+    const volley = { partialApplied: false, ignoreShield };
+
+    // missiles (multiply: 5 homing) / missile (divide: 1 straight, splits).
+    if (op.gunType === 'missiles' || op.gunType === 'missile') {
+      const n = op.spellsPerCast;
+      const spreadRad = (op.spreadDeg * Math.PI) / 180;
+      for (let i = 0; i < n; i++) {
+        // deterministic formation: (i − (n−1)/2) · spread/(n−1) → the volley
+        // spans exactly ±spread/2 around the aim.
+        const off = n > 1 ? (i - (n - 1) / 2) * (spreadRad / (n - 1)) : 0;
+        state.projectiles.push(new OperatorMissile(muzzleX, muzzleY, angle + off, baseDmg, {
+          homing: op.gunType === 'missiles', // multiply acquires + steers
+          split: op.gunType === 'missile',   // divide explodes into 3 fragments
+          life: op.gunType === 'missiles' ? 1.5 : 1.2,
+          maxTravel: op.gunType === 'missile' ? 600 : 0,
+          symbol: op.symbol,
+          volley,
+        }));
+      }
+      return true;
+    }
+
+    // pellets (subtract: 5 lifedrain pellets, ±5.7° total cone).
+    if (op.gunType === 'pellets') {
+      this.subtractDrainThisVolley = 0; // fresh volley → fresh 3-heal cap
+      const n = op.spellsPerCast;
+      const spreadRad = (op.spreadDeg * Math.PI) / 180;
+      for (let i = 0; i < n; i++) {
+        const off = n > 1 ? (i - (n - 1) / 2) * (spreadRad / (n - 1)) : 0;
+        state.projectiles.push(new OperatorPellet(muzzleX, muzzleY, angle + off, baseDmg, { volley }));
+      }
+      return true;
+    }
+
+    // blackhole (root): gravity well AT the aim point, 320px out, arena-clamped.
+    if (op.gunType === 'blackhole') {
+      const bhDist = 320;
+      const bx = clamp(this.x + Math.cos(angle) * bhDist, 40, W - 40);
+      const by = clamp(this.y + Math.sin(angle) * bhDist, 40, H - 40);
+      state.projectiles.push(new OperatorBlackHole(bx, by));
+      return true;
+    }
+
+    // homing (equals): nearest-enemy seeking bolt.
+    if (op.gunType === 'homing') {
+      state.projectiles.push(new OperatorHomingBolt(muzzleX, muzzleY, angle, baseDmg, { volley }));
+      return true;
+    }
+
     return true;
   }
 
@@ -766,16 +995,19 @@ export class KatanaPlayer {
     this.slashActive = true;
     this.swingHitDone = false;
     this.lastSwingTime = 0;
+    // OPERATORS: fresh deflect budget per swing (steps 1-2: 1, step 3: 3).
+    this.deflectedCount = 0;
 
     if (typeof playSlash === 'function') playSlash();
     else playHitConfirm(1);
 
     // The single animated sweep trail tracing this step's arc (one per swing,
     // 0.3s life — the only trail particle; the draw() cut arc + blade line
-    // are drawn on top of it). STEP_ARC supplies the 110°/110°/230° sweeps.
+    // are drawn on top of it). The arc comes from the ACTIVE OPERATOR stance
+    // (default + = 110°/110°/230°; the step-3 widening is +120° capped 230°).
     state.particles.push(new SlashTrail(
       this.x, this.y, center, this.slashRadius,
-      KatanaPlayer.STEP_ARC[step - 1],
+      this._stepArcRad(step),
       step === 3 ? '#ffd700' : '#00e5ff', 0.3
     ));
     return true;
@@ -812,10 +1044,13 @@ export class KatanaPlayer {
     if (piWheel && rng() < KatanaPlayer.PI_STEP_LOCK_CHANCE) {
       return false;
     }
-    // π Circumference: while the buff is up, every step sweeps the full 360°
-    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : KatanaPlayer.STEP_ARC[step - 1];
+    // π Circumference: while the buff is up, every step sweeps the full 360°.
+    // Otherwise the arc comes from the ACTIVE OPERATOR stance (default + =
+    // 110°/110°/230° — byte-identical to the old STEP_ARC table).
+    const sweep = this.piBuffTimer > 0 ? Math.PI * 2 : this._stepArcRad(step);
     const center = this.slashAngle;
     const baseDmg = KatanaPlayer.STEP_DMG[step - 1] + effectiveValue(this.value) * 0.2;
+    const op = this.activeOperator();
     let hit = false;
     let killedAny = false;
     for (const enemy of [...state.enemies]) {
@@ -844,6 +1079,25 @@ export class KatanaPlayer {
             if (this.partialHits > 0) {
               enemy.takeDamage(dmg * 0.5, this);
             }
+            // ── OPERATORS per-stance sword effects ──
+            // + Adder: knockback on steps 1-2 (FINISHER_KNOCKBACK-style push;
+            // step 3 already pushes for every stance below, so it never
+            // double-pushes). − Subtractor: pull 20px toward the player.
+            // √ Radix: small 30px pull (cosmetic, no resist check — decision
+            // from Wave B2 design).
+            if (op.id === 'add' && step !== 3 && !enemy.dead) {
+              enemy.x += Math.cos(ang) * KatanaPlayer.FINISHER_KNOCKBACK;
+              enemy.y += Math.sin(ang) * KatanaPlayer.FINISHER_KNOCKBACK;
+            } else if (op.id === 'subtract' && !enemy.dead) {
+              const pa = Math.atan2(this.y - enemy.y, this.x - enemy.x);
+              enemy.x += Math.cos(pa) * 20;
+              enemy.y += Math.sin(pa) * 20;
+            } else if (op.id === 'root' && !enemy.dead) {
+              const pa = Math.atan2(this.y - enemy.y, this.x - enemy.x);
+              enemy.x += Math.cos(pa) * 30;
+              enemy.y += Math.sin(pa) * 30;
+            }
+            // The step-3 finisher push stays for every stance (existing behavior).
             if (step === 3 && !enemy.dead) {
               enemy.x += Math.cos(ang) * KatanaPlayer.FINISHER_KNOCKBACK;
               enemy.y += Math.sin(ang) * KatanaPlayer.FINISHER_KNOCKBACK;
@@ -852,6 +1106,11 @@ export class KatanaPlayer {
               killedAny = true;
               this.killCounter++;
               this.spawnKillFinisher(enemy.x, enemy.y);
+              // ÷ Divider: a sword kill splits into 3 weaker fragments around
+              // the corpse (deterministic ±0.5 rad offsets).
+              if (op.id === 'divide') {
+                this._spawnDivideFragments(enemy.x, enemy.y, dmg, ang);
+              }
               // W6 finisherKill hook (Task C): exactly-once per step-3 kill —
               // the swing loop visits each enemy once (dead enemies skip at
               // the top; swingHitDone guards re-entry), so this block runs at
@@ -1535,7 +1794,9 @@ export class KatanaPlayer {
       // timing in update()/_applySwingHit still uses the raw elapsed time.
       const eased = 1 - (1 - drawProgress) * (1 - drawProgress);
       const step = this.currentStep || 1;
-      const sweep = KatanaPlayer.STEP_ARC[step - 1] || Math.PI * 2;
+      // OPERATORS: the drawn sweep follows the ACTIVE stance's arc table
+      // (default + reproduces STEP_ARC exactly).
+      const sweep = this._stepArcRad(step);
       const start = this.slashAngle - sweep / 2;
       const spin = start + sweep * eased;
       const isFinisher = step === 3;

@@ -246,7 +246,9 @@ describe('combo cadence + finisher damage', () => {
 
   it('advances 1→2→3→1 and each step deals STEP_DMG + 0.2·eff', () => {
     const p = makePlayer(0);
-    const e = makeEnemy(600, 350, 1000);
+    // OPERATORS (Wave B2): the default + stance knocks back 14px per landed
+    // step, so the enemy starts 40px closer to stay in range through 1→2→3.
+    const e = makeEnemy(560, 350, 1000);
     state.enemies = [e];
     swingAndResolve(p, 0);
     expect(p.comboStep).toBe(2);

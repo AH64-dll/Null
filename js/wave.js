@@ -187,6 +187,16 @@ export function startWave() {
   state.floatingTexts.push(new FloatingText(W / 2, H / 2 - 30, `WAVE ${state.wave}`, '#111', 1.5, null, 36));
   state.difficulty = 1 + state.wave * 1.5;
 
+  // OPERATORS unlock milestones (2026-08-06 Wave B2): wave 3/6/9/12/15 grant
+  // the next math-symbol stance. The banner (+ the 'TAB to swap stance'
+  // subtitle on the first unlock) is pushed by player.unlockOperator — this
+  // block only guards the wave gate + ownership.
+  const OP_UNLOCK_WAVES = { 3: 'multiply', 6: 'subtract', 9: 'root', 12: 'divide', 15: 'equals' };
+  const opUnlock = OP_UNLOCK_WAVES[state.wave];
+  if (opUnlock && state.player && !state.player.operators.includes(opUnlock)) {
+    state.player.unlockOperator(opUnlock);
+  }
+
   // Event wave (state.eventType declared by Task D; cleared by Task E at
   // wave clear — also self-resets here on every wave start).
   state.eventType = rollEventType();

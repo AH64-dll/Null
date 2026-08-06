@@ -10,6 +10,7 @@ export const DEFAULT_KEYS = {
   special: ['q'],
   divide: ['f'],
   reel: ['r'],
+  swap: ['tab'],
 };
 
 export const KEY_LABELS = {
@@ -24,4 +25,5 @@ export const KEY_LABELS = {
   special: 'Special (! Burst)',
   divide: 'Divide (\u00f7 Shot)',
   reel: 'Reel (\u221a Pull)',
+  swap: 'Swap Stance (Operator)',
 };
