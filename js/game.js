@@ -10423,6 +10423,42 @@ for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
 }
 keyBindings = merged;
 window.keyBindings = keyBindings;
+
+// 2026-08-06 controls column: the start screen shows the LIVE bindings (the
+// old static "WASD — Move" text lied after a rebind). Read-only DOM writes;
+// called once at load and after every rebind/reset so the player always sees
+// the keys that actually move/attack. `keyLabel` maps storage ids to display
+// text (mouse buttons, special keys, arrows); plain letters are uppercased.
+function keyLabel(keys) {
+  const map = { mouse1: 'LMB', mouse2: 'RMB', mouse3: 'MMB', ' ': 'SPACE', shift: 'SHIFT', tab: 'TAB', control: 'CTRL', alt: 'ALT', enter: 'ENTER', escape: 'ESC', backspace: 'BACKSPACE' };
+  return (keys || []).map((k) => map[k] || (k.length === 1 ? k.toUpperCase() : k.replace(/^arrow/, '').toUpperCase())).join(' / ');
+}
+
+function refreshControlsBindings() {
+  const kb = window.keyBindings || {};
+  const sets = {
+    move: ['moveUp', 'moveLeft', 'moveDown', 'moveRight'],
+    gun: ['gun'],
+    sword: ['sword'],
+    dash: ['dash'],
+    blink: ['blink'],
+    swap: ['swap'],
+    special: ['special'],
+    divide: ['divide'],
+    reel: ['reel'],
+  };
+  for (const [id, actions] of Object.entries(sets)) {
+    const el = document.getElementById('ctrl-' + id);
+    if (!el) continue;
+    if (id === 'move') {
+      // one primary key per direction (the first bound key of each action)
+      const primaries = actions.map((a) => (kb[a] || [])[0]).filter(Boolean);
+      el.textContent = primaries.map((k) => keyLabel([k])).join(' ');
+    } else {
+      el.textContent = keyLabel(actions.flatMap((a) => kb[a] || []));
+    }
+  }
+}
 let mouseX = 0, mouseY = 0;
 window.mouseX = mouseX;
 window.mouseY = mouseY;
@@ -12353,6 +12389,7 @@ safeAddListener('reset-keys-btn', 'click', () => {
   }
   localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
   buildKeyBindingsUI();
+  refreshControlsBindings();
 });
 
 safeAddListener('choose-char-btn', 'click', () => {
@@ -12384,6 +12421,8 @@ safeAddListener('codex-close-btn', 'click', () => {
   const startScreen = document.getElementById('start-screen');
   if (startScreen) startScreen.classList.remove('hidden');
 });
+
+refreshControlsBindings();
 
 function continueEndless() {
   const gameOverEl = document.getElementById('game-over');
