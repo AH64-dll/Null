@@ -451,9 +451,17 @@ export function updateMusic(dt, wave, bossActive) {
     MUSIC.crossfadeDur = 2.0;
 
     const toEl = desired === 1 ? MUSIC.track1 : MUSIC.track2;
-    toEl.volume = 0;
-    toEl.currentTime = 0;
-    toEl.play().catch(() => {});
+    if (!toEl) { MUSIC.crossfading = false; return; }
+    try {
+      toEl.volume = 0;
+      toEl.currentTime = 0;
+      const pr = toEl.play();
+      if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+    } catch (e) {
+      // sync-throw-safe: some browsers throw NotAllowedError synchronously
+      // from play(); a crossfade must never take the game loop down.
+      MUSIC.crossfading = false;
+    }
   }
 
   // Ramp volumes during crossfade
@@ -462,6 +470,7 @@ export function updateMusic(dt, wave, bossActive) {
     const t = Math.min(MUSIC.crossfadeProgress / MUSIC.crossfadeDur, 1);
     const fromEl = MUSIC.crossfadeFrom === 1 ? MUSIC.track1 : MUSIC.track2;
     const toEl = MUSIC.crossfadeTo === 1 ? MUSIC.track1 : MUSIC.track2;
+    if (!fromEl || !toEl) { MUSIC.crossfading = false; return; }
     fromEl.volume = musicGain() * (1 - t);
     toEl.volume = musicGain() * t;
     if (t >= 1) {
@@ -475,7 +484,12 @@ export function updateMusic(dt, wave, bossActive) {
   // Ensure the active track is playing at correct volume if not crossfading
   else if (MUSIC.activeTrack !== 0) {
     const activeEl = MUSIC.activeTrack === 1 ? MUSIC.track1 : MUSIC.track2;
-    if (activeEl.paused) activeEl.play().catch(() => {});
+    if (activeEl && activeEl.paused) {
+      try {
+        const pr = activeEl.play();
+        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      } catch (e) { /* sync-throw-safe */ }
+    }
   }
 }
 

@@ -8,6 +8,16 @@ import { Particle, FloatingText, MathSymbol } from './effects.js';
 // undefined. Every call site typeof-guards; the guards are no-ops once Task A
 // lands (they were present in the tree at E implementation time).
 import * as w6fx from './effects.js';
+
+// Bundle-safe W6 VFX accessor (2026-08-06 fix): build.js strips every
+// `import` line when it flattens the sources into js/game.js, so the `w6fx`
+// namespace does NOT exist in the built bundle — `typeof w6fx.CommitFlash`
+// then throws ReferenceError the first time the fx queue draws (the game
+// loop logged 'frame error: w6fx is not defined' every frame). In the
+// bundle the primitives exist as top-level functions (classic script →
+// window properties), so resolve through window there; in ESM tests the
+// namespace exists. `typeof w6fx` is safe on an undeclared identifier.
+const W6FX = (typeof w6fx !== 'undefined') ? w6fx : window;
 import { KatanaPlayer, charAbsorbMult, CODE_ALIAS } from './katana-player.js';
 import { Enemy } from './enemy.js';
 // W6 A4 prime-factor helper (Task C): pure factorize(enemy.value) for the
@@ -1362,14 +1372,14 @@ export function draw() {
   // prime burst — draw-time primitives aged in update(). Render above the
   // world but below the HUD grid.
   for (const f of _w6fx) {
-    if (f.kind === 'commit' && typeof w6fx.CommitFlash === 'function') {
-      w6fx.CommitFlash(f.x, f.y, f.t);
-    } else if (f.kind === 'sum' && typeof w6fx.RunningSum === 'function') {
-      w6fx.RunningSum(f.x, f.y, f.segments, f.t);
-    } else if (f.kind === 'wipe' && typeof w6fx.WhiteoutWipe === 'function') {
-      w6fx.WhiteoutWipe(f.x, f.y, f.t, f.maxT);
-    } else if (f.kind === 'burst' && typeof w6fx.PrimeFactorBurst === 'function') {
-      w6fx.PrimeFactorBurst(f.x, f.y, f.factors, f.color, f.t);
+    if (f.kind === 'commit' && typeof W6FX.CommitFlash === 'function') {
+      W6FX.CommitFlash(f.x, f.y, f.t);
+    } else if (f.kind === 'sum' && typeof W6FX.RunningSum === 'function') {
+      W6FX.RunningSum(f.x, f.y, f.segments, f.t);
+    } else if (f.kind === 'wipe' && typeof W6FX.WhiteoutWipe === 'function') {
+      W6FX.WhiteoutWipe(f.x, f.y, f.t, f.maxT);
+    } else if (f.kind === 'burst' && typeof W6FX.PrimeFactorBurst === 'function') {
+      W6FX.PrimeFactorBurst(f.x, f.y, f.factors, f.color, f.t);
     }
   }
 

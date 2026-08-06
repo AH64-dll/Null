@@ -288,7 +288,8 @@ describe('module-import robustness (fresh module registry)', () => {
     const before = frames.length;
     expect(() => freshLoop(16)).not.toThrow();
     expect(frames.length).toBe(before + 1); // rescheduled from finally
-    expect(errSpy).toHaveBeenCalledWith('frame error', expect.any(Error));
+    // 2026-08-06 diagnostic format: ('frame error:', <message>, <error>)
+    expect(errSpy).toHaveBeenCalledWith('frame error:', 'update boom', expect.any(Error));
     updateSpy.mockRestore();
     errSpy.mockRestore();
   });
