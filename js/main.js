@@ -8,7 +8,7 @@ import { Particle, FloatingText, MathSymbol } from './effects.js';
 // undefined. Every call site typeof-guards; the guards are no-ops once Task A
 // lands (they were present in the tree at E implementation time).
 import * as w6fx from './effects.js';
-import { KatanaPlayer, charAbsorbMult } from './katana-player.js';
+import { KatanaPlayer, charAbsorbMult, CODE_ALIAS } from './katana-player.js';
 import { Enemy } from './enemy.js';
 // W6 A4 prime-factor helper (Task C): pure factorize(enemy.value) for the
 // finisher burst. Guarded at the call site (cross-task contract).
@@ -62,7 +62,7 @@ window.keyBindings = keyBindings;
 // the keys that actually move/attack. `keyLabel` maps storage ids to display
 // text (mouse buttons, special keys, arrows); plain letters are uppercased.
 export function keyLabel(keys) {
-  const map = { mouse1: 'LMB', mouse2: 'RMB', mouse3: 'MMB', ' ': 'SPACE', shift: 'SHIFT', tab: 'TAB', control: 'CTRL', alt: 'ALT', enter: 'ENTER', escape: 'ESC', backspace: 'BACKSPACE' };
+  const map = { mouse1: 'LMB', mouse2: 'RMB', mouse3: 'MMB', ' ': 'SPACE', shift: 'SHIFT', tab: 'TAB', control: 'CTRL', alt: 'ALT', enter: 'ENTER', escape: 'ESC', backspace: 'BACKSPACE', keyw: 'W', keya: 'A', keys: 'S', keyd: 'D', keyq: 'Q', keyf: 'F', keyr: 'R' };
   return (keys || []).map((k) => map[k] || (k.length === 1 ? k.toUpperCase() : k.replace(/^arrow/, '').toUpperCase())).join(' / ');
 }
 
@@ -1616,6 +1616,20 @@ function gameLoop(time) {
 }
 
 function findActionForKey(key) {
+  // Pass 1: physical-position (e.code) match. CODE_ALIAS maps each binding
+  // letter to its physical id ('w' -> 'keyw'), so a layout-independent press
+  // (e.g. AZERTY physical W -> e.key 'z', e.code 'KeyW') resolves to the
+  // action bound to the key POSITION. Exact-letter collisions (AZERTY
+  // physical Q reports the letter 'a', which is bound to moveLeft) are
+  // resolved in favor of the physical position.
+  for (const [action, keys] of Object.entries(keyBindings)) {
+    for (const k of keys) {
+      const al = CODE_ALIAS[k];
+      const code = window.__lastKeyCode;
+      if (al === code || (Array.isArray(al) && al.includes(code))) return action;
+    }
+  }
+  // Pass 2: exact letter id (arrows, mouse buttons, unaliased keys).
   for (const [action, keys] of Object.entries(keyBindings)) {
     if (keys.includes(key)) return action;
   }
@@ -1655,6 +1669,11 @@ function handleAction(action) {
 document.addEventListener('keydown', e => {
   const key = e.key ? e.key.toLowerCase() : '';
   window.keys[key] = true;
+  // Physical-position id (e.code) too — layout-independent input: on AZERTY
+  // the physical W reports e.key 'z' but e.code 'KeyW', so both ids are
+  // recorded and keyIsDown()/findActionForKey accept either.
+  const code = e.code ? e.code.toLowerCase() : '';
+  if (code) window.keys[code] = true;
   
   if (e.key === 'Escape' || key === 'p') {
     if (state.gameRunning && !state.gameOver) {
@@ -1671,6 +1690,7 @@ document.addEventListener('keydown', e => {
 
   const p = state.player;
   if (!p || !state.gameRunning || state.gameOver) return;
+  window.__lastKeyCode = e.code ? e.code.toLowerCase() : '';
   const action = findActionForKey(key);
   if (action) {
     e.preventDefault();
@@ -1680,6 +1700,8 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('keyup', e => {
   window.keys[e.key.toLowerCase()] = false;
+  const code = e.code ? e.code.toLowerCase() : '';
+  if (code) window.keys[code] = false;
 });
 
 // Losing window focus can leave keys stuck down — clear on blur.
@@ -1935,7 +1957,7 @@ function buildKeyBindingsUI() {
     keys.forEach((key, idx) => {
       const btn = document.createElement('button');
       btn.className = 'key-binding-btn';
-      btn.textContent = key;
+      btn.textContent = keyLabel([key]) || key;
       btn.dataset.action = action;
       btn.dataset.idx = idx;
       btn.addEventListener('click', startKeyCapture);
@@ -1976,11 +1998,20 @@ function startKeyCapture(e) {
       return;
     }
     if (key === 'p') {
-      console.warn('The pause key "p" cannot be rebound.');
+      // 2026-08-06 fix: previously this returned WITHOUT stopKeyCapture, so
+      // capture stayed stuck and the next keypress was silently rebound
+      // (scrambling bindings, e.g. W bound to 'swap'). Now it cancels.
+      console.warn('The pause key "p" cannot be rebound; capture cancelled.');
+      btn.textContent = keyBindings[action][idx];
+      btn.classList.remove('capturing');
+      stopKeyCapture();
       return;
     }
 
-    const bindKey = key || (ev.button !== undefined ? 'mouse' + (ev.button + 1) : '');
+    // Store the PHYSICAL position id for letter keys ('KeyW' -> 'keyw') so a
+    // rebind works on any keyboard layout; mouse buttons keep 'mouseN'.
+    const code = ev.code ? ev.code.toLowerCase() : '';
+    const bindKey = (code && code.startsWith('key')) ? code : (key || (ev.button !== undefined ? 'mouse' + (ev.button + 1) : ''));
     if (!bindKey) return;
     const duplicate = Object.entries(keyBindings).some(([a, ks]) => a !== action && ks.includes(bindKey));
     if (duplicate) {

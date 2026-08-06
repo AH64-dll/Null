@@ -10,6 +10,28 @@ import { Camera } from './camera.js';
 import { state } from './state.js';
 import { hooks } from './hooks.js';
 import { CHARACTERS } from '../data/characters.js';
+
+// ── Layout-independent input (2026-08-06 WASD fix) ─────────────────────────
+// e.key reports the LETTER (layout-dependent: on AZERTY the physical W key
+// reports 'z', so letter-based bindings silently die). e.code reports the
+// PHYSICAL key position ('KeyW', 'Space', 'ShiftLeft'...) which is identical
+// on every layout. main.js keydown/keyup record BOTH ids in window.keys;
+// keyIsDown(k) accepts either, and findActionForKey uses CODE_ALIAS to match
+// actions by physical position first. Exported for main.js + tests.
+export const CODE_ALIAS = {
+  w: 'keyw', a: 'keya', s: 'keys', d: 'keyd',
+  q: 'keyq', f: 'keyf', r: 'keyr',
+  ' ': 'space', shift: ['shiftleft', 'shiftright'],
+};
+
+export function keyIsDown(k) {
+  if (!window.keys) return false;
+  if (window.keys[k]) return true;
+  const al = CODE_ALIAS[k];
+  if (!al) return false;
+  return (Array.isArray(al) ? al : [al]).some((c) => !!window.keys[c]);
+}
+window.keyIsDown = keyIsDown;
 import { getOperator } from '../data/operators.js';
 import { OperatorMissile, OperatorFragment, OperatorPellet, OperatorBlackHole, OperatorHomingBolt, opNearestEnemy } from './operator-projectiles.js';
 import { EnemyProjectile } from './enemy-projectile.js';
@@ -573,10 +595,10 @@ export class KatanaPlayer {
       const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
       const moveRight = kb.moveRight || ['d', 'arrowright'];
       let dx = 0, dy = 0;
-      if (moveUp.some(k => window.keys && window.keys[k])) dy = -1;
-      if (moveDown.some(k => window.keys && window.keys[k])) dy = 1;
-      if (moveLeft.some(k => window.keys && window.keys[k])) dx = -1;
-      if (moveRight.some(k => window.keys && window.keys[k])) dx = 1;
+      if (moveUp.some(k => keyIsDown(k))) dy = -1;
+      if (moveDown.some(k => keyIsDown(k))) dy = 1;
+      if (moveLeft.some(k => keyIsDown(k))) dx = -1;
+      if (moveRight.some(k => keyIsDown(k))) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
       // W4 SQUARE (Task E): move speed ×0.85 while the LMB charge is held —
       // the cost of carrying a charge; released (or cancelled) instantly
@@ -1454,10 +1476,10 @@ export class KatanaPlayer {
     const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
     const moveRight = kb.moveRight || ['d', 'arrowright'];
     let dx = 0, dy = 0;
-    if (moveUp.some(k => keys[k])) dy = -1;
-    if (moveDown.some(k => keys[k])) dy = 1;
-    if (moveLeft.some(k => keys[k])) dx = -1;
-    if (moveRight.some(k => keys[k])) dx = 1;
+    if (moveUp.some(k => keyIsDown(k))) dy = -1;
+    if (moveDown.some(k => keyIsDown(k))) dy = 1;
+    if (moveLeft.some(k => keyIsDown(k))) dx = -1;
+    if (moveRight.some(k => keyIsDown(k))) dx = 1;
 
     let angle;
     if (dx !== 0 || dy !== 0) {
@@ -1547,10 +1569,10 @@ export class KatanaPlayer {
     const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
     const moveRight = kb.moveRight || ['d', 'arrowright'];
     let dx = 0, dy = 0;
-    if (moveUp.some(k => keys[k])) dy = -1;
-    if (moveDown.some(k => keys[k])) dy = 1;
-    if (moveLeft.some(k => keys[k])) dx = -1;
-    if (moveRight.some(k => keys[k])) dx = 1;
+    if (moveUp.some(k => keyIsDown(k))) dy = -1;
+    if (moveDown.some(k => keyIsDown(k))) dy = 1;
+    if (moveLeft.some(k => keyIsDown(k))) dx = -1;
+    if (moveRight.some(k => keyIsDown(k))) dx = 1;
     const dir = (dx !== 0 || dy !== 0)
       ? Math.atan2(dy, dx)
       : (typeof angle === 'number' ? angle : this.angle);

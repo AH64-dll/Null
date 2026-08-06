@@ -367,7 +367,9 @@ describe('W7 Cast & Kit static spec locks (Task E)', () => {
     expect(kataJs).toMatch(/export function charAbsorbMult\(value\)/);
     // Task C's contract: main.js calls it at the absorb site (Task E adds the
     // import + call — the plan's conflict #3 resolution).
-    expect(mainJs).toMatch(/charAbsorbMult \} from '\.\/katana-player\.js'/);
+    // import line grew (CODE_ALIAS joined the same import in 2026-08-06) —
+    // keep the lock on the contract: the named import must exist in main.js
+    expect(mainJs).toMatch(/import \{[^}]*charAbsorbMult[^}]*\} from '\.\/katana-player\.js'/);
     expect(mainJs).toMatch(/charAbsorbMult\(10\)/);
     expect(mainJs).toMatch(/charAbsorbMult\(p\.value \|\| 5\)/);
   });

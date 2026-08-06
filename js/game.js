@@ -7573,6 +7573,28 @@ class Boss {
 // no global gravity. Movement/feel values are PLACEHOLDERs flagged for tuning.
 
 
+// ── Layout-independent input (2026-08-06 WASD fix) ─────────────────────────
+// e.key reports the LETTER (layout-dependent: on AZERTY the physical W key
+// reports 'z', so letter-based bindings silently die). e.code reports the
+// PHYSICAL key position ('KeyW', 'Space', 'ShiftLeft'...) which is identical
+// on every layout. main.js keydown/keyup record BOTH ids in window.keys;
+// keyIsDown(k) accepts either, and findActionForKey uses CODE_ALIAS to match
+// actions by physical position first. Exported for main.js + tests.
+const CODE_ALIAS = {
+  w: 'keyw', a: 'keya', s: 'keys', d: 'keyd',
+  q: 'keyq', f: 'keyf', r: 'keyr',
+  ' ': 'space', shift: ['shiftleft', 'shiftright'],
+};
+
+function keyIsDown(k) {
+  if (!window.keys) return false;
+  if (window.keys[k]) return true;
+  const al = CODE_ALIAS[k];
+  if (!al) return false;
+  return (Array.isArray(al) ? al : [al]).some((c) => !!window.keys[c]);
+}
+window.keyIsDown = keyIsDown;
+
 // 0̸ NaN absorb chaos hook — W7 Task C contract (Task E wires the 1-line call
 // at the main.js absorb site; C does NOT edit main.js):
 //   charAbsorbMult(value) → selectedChar 'nan': value × rng(0.5, 1.5)  (mean 1.0)
@@ -8132,10 +8154,10 @@ class KatanaPlayer {
       const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
       const moveRight = kb.moveRight || ['d', 'arrowright'];
       let dx = 0, dy = 0;
-      if (moveUp.some(k => window.keys && window.keys[k])) dy = -1;
-      if (moveDown.some(k => window.keys && window.keys[k])) dy = 1;
-      if (moveLeft.some(k => window.keys && window.keys[k])) dx = -1;
-      if (moveRight.some(k => window.keys && window.keys[k])) dx = 1;
+      if (moveUp.some(k => keyIsDown(k))) dy = -1;
+      if (moveDown.some(k => keyIsDown(k))) dy = 1;
+      if (moveLeft.some(k => keyIsDown(k))) dx = -1;
+      if (moveRight.some(k => keyIsDown(k))) dx = 1;
       if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
       // W4 SQUARE (Task E): move speed ×0.85 while the LMB charge is held —
       // the cost of carrying a charge; released (or cancelled) instantly
@@ -9013,10 +9035,10 @@ class KatanaPlayer {
     const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
     const moveRight = kb.moveRight || ['d', 'arrowright'];
     let dx = 0, dy = 0;
-    if (moveUp.some(k => keys[k])) dy = -1;
-    if (moveDown.some(k => keys[k])) dy = 1;
-    if (moveLeft.some(k => keys[k])) dx = -1;
-    if (moveRight.some(k => keys[k])) dx = 1;
+    if (moveUp.some(k => keyIsDown(k))) dy = -1;
+    if (moveDown.some(k => keyIsDown(k))) dy = 1;
+    if (moveLeft.some(k => keyIsDown(k))) dx = -1;
+    if (moveRight.some(k => keyIsDown(k))) dx = 1;
 
     let angle;
     if (dx !== 0 || dy !== 0) {
@@ -9106,10 +9128,10 @@ class KatanaPlayer {
     const moveLeft = kb.moveLeft || ['a', 'arrowleft'];
     const moveRight = kb.moveRight || ['d', 'arrowright'];
     let dx = 0, dy = 0;
-    if (moveUp.some(k => keys[k])) dy = -1;
-    if (moveDown.some(k => keys[k])) dy = 1;
-    if (moveLeft.some(k => keys[k])) dx = -1;
-    if (moveRight.some(k => keys[k])) dx = 1;
+    if (moveUp.some(k => keyIsDown(k))) dy = -1;
+    if (moveDown.some(k => keyIsDown(k))) dy = 1;
+    if (moveLeft.some(k => keyIsDown(k))) dx = -1;
+    if (moveRight.some(k => keyIsDown(k))) dx = 1;
     const dir = (dx !== 0 || dy !== 0)
       ? Math.atan2(dy, dx)
       : (typeof angle === 'number' ? angle : this.angle);
@@ -10430,7 +10452,7 @@ window.keyBindings = keyBindings;
 // the keys that actually move/attack. `keyLabel` maps storage ids to display
 // text (mouse buttons, special keys, arrows); plain letters are uppercased.
 function keyLabel(keys) {
-  const map = { mouse1: 'LMB', mouse2: 'RMB', mouse3: 'MMB', ' ': 'SPACE', shift: 'SHIFT', tab: 'TAB', control: 'CTRL', alt: 'ALT', enter: 'ENTER', escape: 'ESC', backspace: 'BACKSPACE' };
+  const map = { mouse1: 'LMB', mouse2: 'RMB', mouse3: 'MMB', ' ': 'SPACE', shift: 'SHIFT', tab: 'TAB', control: 'CTRL', alt: 'ALT', enter: 'ENTER', escape: 'ESC', backspace: 'BACKSPACE', keyw: 'W', keya: 'A', keys: 'S', keyd: 'D', keyq: 'Q', keyf: 'F', keyr: 'R' };
   return (keys || []).map((k) => map[k] || (k.length === 1 ? k.toUpperCase() : k.replace(/^arrow/, '').toUpperCase())).join(' / ');
 }
 
@@ -11984,6 +12006,20 @@ function gameLoop(time) {
 }
 
 function findActionForKey(key) {
+  // Pass 1: physical-position (e.code) match. CODE_ALIAS maps each binding
+  // letter to its physical id ('w' -> 'keyw'), so a layout-independent press
+  // (e.g. AZERTY physical W -> e.key 'z', e.code 'KeyW') resolves to the
+  // action bound to the key POSITION. Exact-letter collisions (AZERTY
+  // physical Q reports the letter 'a', which is bound to moveLeft) are
+  // resolved in favor of the physical position.
+  for (const [action, keys] of Object.entries(keyBindings)) {
+    for (const k of keys) {
+      const al = CODE_ALIAS[k];
+      const code = window.__lastKeyCode;
+      if (al === code || (Array.isArray(al) && al.includes(code))) return action;
+    }
+  }
+  // Pass 2: exact letter id (arrows, mouse buttons, unaliased keys).
   for (const [action, keys] of Object.entries(keyBindings)) {
     if (keys.includes(key)) return action;
   }
@@ -12023,6 +12059,11 @@ function handleAction(action) {
 document.addEventListener('keydown', e => {
   const key = e.key ? e.key.toLowerCase() : '';
   window.keys[key] = true;
+  // Physical-position id (e.code) too — layout-independent input: on AZERTY
+  // the physical W reports e.key 'z' but e.code 'KeyW', so both ids are
+  // recorded and keyIsDown()/findActionForKey accept either.
+  const code = e.code ? e.code.toLowerCase() : '';
+  if (code) window.keys[code] = true;
   
   if (e.key === 'Escape' || key === 'p') {
     if (state.gameRunning && !state.gameOver) {
@@ -12039,6 +12080,7 @@ document.addEventListener('keydown', e => {
 
   const p = state.player;
   if (!p || !state.gameRunning || state.gameOver) return;
+  window.__lastKeyCode = e.code ? e.code.toLowerCase() : '';
   const action = findActionForKey(key);
   if (action) {
     e.preventDefault();
@@ -12048,6 +12090,8 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('keyup', e => {
   window.keys[e.key.toLowerCase()] = false;
+  const code = e.code ? e.code.toLowerCase() : '';
+  if (code) window.keys[code] = false;
 });
 
 // Losing window focus can leave keys stuck down — clear on blur.
@@ -12303,7 +12347,7 @@ function buildKeyBindingsUI() {
     keys.forEach((key, idx) => {
       const btn = document.createElement('button');
       btn.className = 'key-binding-btn';
-      btn.textContent = key;
+      btn.textContent = keyLabel([key]) || key;
       btn.dataset.action = action;
       btn.dataset.idx = idx;
       btn.addEventListener('click', startKeyCapture);
@@ -12344,11 +12388,20 @@ function startKeyCapture(e) {
       return;
     }
     if (key === 'p') {
-      console.warn('The pause key "p" cannot be rebound.');
+      // 2026-08-06 fix: previously this returned WITHOUT stopKeyCapture, so
+      // capture stayed stuck and the next keypress was silently rebound
+      // (scrambling bindings, e.g. W bound to 'swap'). Now it cancels.
+      console.warn('The pause key "p" cannot be rebound; capture cancelled.');
+      btn.textContent = keyBindings[action][idx];
+      btn.classList.remove('capturing');
+      stopKeyCapture();
       return;
     }
 
-    const bindKey = key || (ev.button !== undefined ? 'mouse' + (ev.button + 1) : '');
+    // Store the PHYSICAL position id for letter keys ('KeyW' -> 'keyw') so a
+    // rebind works on any keyboard layout; mouse buttons keep 'mouseN'.
+    const code = ev.code ? ev.code.toLowerCase() : '';
+    const bindKey = (code && code.startsWith('key')) ? code : (key || (ev.button !== undefined ? 'mouse' + (ev.button + 1) : ''));
     if (!bindKey) return;
     const duplicate = Object.entries(keyBindings).some(([a, ks]) => a !== action && ks.includes(bindKey));
     if (duplicate) {
