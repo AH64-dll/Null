@@ -6304,15 +6304,16 @@ function practicalDPS(p) {
   return dps;
 }
 
-// Boss pool budget: 70s of practical DPS. Agent 4 specified 16·practicalDPS
-// with takeDamage halving incoming damage (a hidden ×2 pool). That ×0.5 is
-// removed (plan), so the ×2 is folded into the formula: 32·practicalDPS is
-// exactly the same effective pool as 16·practicalDPS + halving.
-const BOSS_HP_MULT = 32;
+// Boss pool budget: 56s of practical DPS (2026-08-07: cut 20% from 70s so
+// boss fights feel snappier). Agent 4 specified 16·practicalDPS with
+// takeDamage halving incoming damage (a hidden ×2 pool). That ×0.5 is
+// removed (plan), so the ×2 is folded into the formula: 25.6·practicalDPS is
+// exactly the same effective pool as 12.8·practicalDPS + halving.
+const BOSS_HP_MULT = 25.6;
 // UNDEFINED (w25) is damage-gated by the value match (~1s free window per
-// ~2.5s cycle → ~40% uptime), so its pool is scaled to still land a ~70s
-// fight: 70s × 0.4 ≈ 28×practicalDPS.
-const UNDEFINED_HP_MULT = 28;
+// ~2.5s cycle → ~40% uptime), so its pool is scaled to still land a ~56s
+// fight (2026-08-07: same 20% cut): 56s × 0.4 ≈ 22.4×practicalDPS.
+const UNDEFINED_HP_MULT = 22.4;
 // Consecutive value-mismatched rerolls before UNDEFINED locks onto the
 // player's value (the softlock escape — no zero-damage state may persist).
 const UNDEFINED_LOCK_MISSES = 3;
@@ -6435,6 +6436,11 @@ class Boss {
     this._killSoundTimeout = null;
     this.phase = 1;
     this.attackTimer = 2.0 + rand(0, 1);
+    // 2026-08-07 (game-improvement): learnable attack pattern state — the
+    // boss cycles a fixed sequence (readable rhythm), with distance overrides
+    // and an anti-repeat rule (see the attack decision in update()).
+    this.patternIndex = 0;
+    this.lastWindupType = null;
     this.displayNumber = this.identity.symbol;
     this.chargeDir = 0;
     this.charging = false;
@@ -6657,6 +6663,17 @@ class Boss {
 
   update(dt) {
     if (this.dead) return false;
+    // 2026-08-07 (game-improvement): per-frame player velocity tracking for
+    // lead aiming. Stored as _curPx/_curPy (this frame) + _prevPx/_prevPy
+    // (last frame) so leadTarget() can predict where the player is heading
+    // even on the FIRST volley (previously velocity was only sampled when a
+    // volley fired, so the first shot always had zero lead).
+    if (state.player) {
+      this._prevPx = this._curPx ?? state.player.x;
+      this._prevPy = this._curPy ?? state.player.y;
+      this._curPx = state.player.x;
+      this._curPy = state.player.y;
+    }
     if (this.dying) {
       this.deathTimer -= dt;
       state.cameraZoom = Math.min(2.0, state.cameraZoom + dt * 6);
@@ -6797,10 +6814,30 @@ class Boss {
     } else if (this.windupTimer <= 0) {
       this.attackTimer -= dt;
       if (this.attackTimer <= 0) {
-        this.attackTimer = (bossWave === 25 ? 1.5 : bossWave === 50 ? 2.2 : this.phase === 2 ? 1.6 : 2.5) + rand(0, 1);
+        // 2026-08-07 (game-improvement): attack SELECTION is now a learnable
+        // pattern instead of a bare distance threshold with 0-1s timing
+        // jitter (which read as random hits). The boss cycles a fixed
+        // sequence, overridden only for fairness (never charge from across
+        // the arena, never retreat while adjacent), with an anti-repeat rule
+        // so the rhythm is readable and dodgeable.
+        const seq = this.phase === 2
+          ? ['charge', 'close', 'charge', 'charge']
+          : ['close', 'charge', 'close', 'charge'];
+        let choice = seq[this.patternIndex % seq.length];
+        this.patternIndex++;
+        // Distance overrides win over the pattern AND the anti-repeat rule —
+        // fairness first: kiting players get chased, adjacent players rushed.
+        let overridden = false;
+        if (d > 380) { choice = 'close'; overridden = true; }
+        else if (d < 180) { choice = 'charge'; overridden = true; }
+        if (!overridden && choice === this.lastWindupType && seq.length > 1) {
+          choice = choice === 'charge' ? 'close' : 'charge';
+        }
+        this.lastWindupType = choice;
+        this.attackTimer = (bossWave === 25 ? 1.5 : bossWave === 50 ? 2.2 : this.phase === 2 ? 1.6 : 2.5) + rand(0, 0.4);
         this.windupTimer = 0.35;
         this.windupDir = Math.atan2(dy, dx);
-        this.windupType = d >= 350 ? 'close' : 'charge';
+        this.windupType = choice;
         state.cameraZoom = Math.max(state.cameraZoom || 0, 0.6);
         for (let i = 0; i < 10; i++) {
           state.particles.push(new Particle(
@@ -6885,8 +6922,11 @@ class Boss {
       this.hazardTimer -= dt;
       if (this.hazardTimer <= 0) {
         this.hazardTimer = 3.0;
-        const hx = rand(80, W - 80);
-        const hy = rand(80, H - 80);
+        // 2026-08-07 (game-improvement): targeted zoning — the ÷ hazard lands
+        // NEAR the player (telegraphed by the '÷ ZONE' text), cutting off the
+        // escape route instead of appearing at a random arena point.
+        const hx = player ? Math.max(70, Math.min(W - 70, player.x + rand(-60, 60))) : rand(80, W - 80);
+        const hy = player ? Math.max(70, Math.min(H - 70, player.y + rand(-60, 60))) : rand(80, H - 80);
         this.hazards.push({ x: hx, y: hy, radius: 60, life: 4.0 });
         state.floatingTexts.push(new FloatingText(hx, hy - 20, '÷ ZONE', '#888', 0.8, null, 14));
       }
@@ -7248,7 +7288,12 @@ class Boss {
   }
 
   fireMirrorShot(player) {
-    const target = this.phase === 2 ? this.antiMirrorOf(player) : this.mirrorOf(player);
+    // 2026-08-07: the mirror aims at the LED of the player's reflected
+    // position (mirrorOf already mirrors; the lead keeps it from being a
+    // pure tracking shot that never lands).
+    const lead = this.leadTarget(player);
+    const base = this.phase === 2 ? this.antiMirrorOf(player) : this.mirrorOf(player);
+    const target = { x: base.x + ((lead ? lead.x : player.x) - player.x), y: base.y + ((lead ? lead.y : player.y) - player.y) };
     const a = Math.atan2(target.y - this.y, target.x - this.x);
     state.projectiles.push(new EnemyProjectile(this.x, this.y, a, this.shotValue(0.5)));
   }
@@ -7273,9 +7318,27 @@ class Boss {
     }
   }
 
+  // 2026-08-07 (game-improvement): aim prediction — the boss leads its
+  // volleys by the player's recent velocity so shots land where the player
+  // IS GOING, not where they were. Reads as deliberate aim (dodgeable with
+  // movement, punished by standing still) instead of random scatter.
+  leadTarget(player, leadTime = 0.18) {
+    if (!player) return null;
+    // Velocity from the per-frame tracking in update() (px/s at 60fps).
+    const pvx = (this._curPx ?? player.x) - (this._prevPx ?? player.x);
+    const pvy = (this._curPy ?? player.y) - (this._prevPy ?? player.y);
+    return {
+      x: Math.max(40, Math.min(W - 40, player.x + pvx * 60 * leadTime)),
+      y: Math.max(40, Math.min(H - 40, player.y + pvy * 60 * leadTime)),
+    };
+  }
+
   fireSpreadVolley(player, n) {
     if (!player) return;
-    const baseA = Math.atan2(player.y - this.y, player.x - this.x);
+    const lead = this.leadTarget(player);
+    const tx = lead ? lead.x : player.x;
+    const ty = lead ? lead.y : player.y;
+    const baseA = Math.atan2(ty - this.y, tx - this.x);
     const spread = 0.22;
     for (let i = 0; i < n; i++) {
       state.projectiles.push(new EnemyProjectile(this.x, this.y, baseA + (i - (n - 1) / 2) * spread, this.shotValue(0.5)));
@@ -7286,7 +7349,10 @@ class Boss {
   // Advancing the digit is part of the attack itself (P1 cadence).
   fireRemainderVolley(player) {
     if (!player) return;
-    const baseA = Math.atan2(player.y - this.y, player.x - this.x);
+    const lead = this.leadTarget(player);
+    const tx = lead ? lead.x : player.x;
+    const ty = lead ? lead.y : player.y;
+    const baseA = Math.atan2(ty - this.y, tx - this.x);
     if (this.phase === 2) {
       for (let i = 0; i < REM_VOLLEY_P2; i++) {
         state.projectiles.push(new EnemyProjectile(this.x, this.y, baseA + (i - (REM_VOLLEY_P2 - 1) / 2) * 0.22 + this.spiralOffset, this.shotValue(0.5)));

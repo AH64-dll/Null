@@ -77,12 +77,12 @@ describe('Boss', () => {
   it('scales hp from practicalDPS of the player (70s pool, no feedback)', () => {
     state.player.value = 0;
     const b0 = new Boss(50, 500, 350, 5);
-    expect(b0.hp).toBe(Math.floor(32 * practicalDPS(state.player)));
+    expect(b0.hp).toBe(Math.floor(25.6 * practicalDPS(state.player)));
     expect(b0.maxHp).toBe(b0.hp);
 
     state.player.value = 100;
     const b100 = new Boss(50, 500, 350, 5);
-    expect(b100.hp).toBe(Math.floor(32 * practicalDPS(state.player)));
+    expect(b100.hp).toBe(Math.floor(25.6 * practicalDPS(state.player)));
     expect(b100.hp).toBeGreaterThan(b0.hp);
   });
 
@@ -91,7 +91,7 @@ describe('Boss', () => {
     state.player = null;
     const b = new Boss(50, 500, 350, 5);
     state.player = saved;
-    expect(b.hp).toBe(Math.floor(32 * practicalDPS(null)));
+    expect(b.hp).toBe(Math.floor(25.6 * practicalDPS(null)));
     expect(b.hp).toBeGreaterThan(0);
   });
 
@@ -99,7 +99,7 @@ describe('Boss', () => {
     state.player.value = 100;
     const b25 = new Boss(50, 500, 350, 25);
     const b5 = new Boss(50, 500, 350, 5);
-    expect(b25.hp).toBe(Math.floor(28 * practicalDPS(state.player)));
+    expect(b25.hp).toBe(Math.floor(22.4 * practicalDPS(state.player)));
     expect(b25.hp).toBeLessThan(b5.hp);
   });
 
@@ -164,7 +164,12 @@ describe('Boss', () => {
     expect(b.transitioning).toBe(false);
     expect(b.phase).toBe(2);
 
-    // phase 2 closes on a kiting player ~17% faster (3.5× vs 3.0× speed)
+    // phase 2 closes on a kiting player ~17% faster (3.5× vs 3.0× speed).
+    // 2026-08-07: the boss now uses a distance OVERRIDE (>380px → close);
+    // teleport the player back out to kiting range so the pattern can't pick
+    // 'charge' (the boss closed in to ~(549,300) during the 70-frame
+    // transition, so the far-side wall is needed to exceed 380px).
+    p.x = 960; p.y = 300;
     b.attackTimer = 0;
     b.windupTimer = 0;
     b.charging = false;
@@ -289,11 +294,89 @@ describe('Wave 20 Divider zones', () => {
     const hpBefore = p.hp;
     p.x = h.x;
     p.y = h.y;
+    p.invincible = 0; // targeted zoning can hit on the spawn frame — clear i-frames
     b.update(0.1);
     expect(p.hp).toBeLessThan(hpBefore);
   });
 });
 
+
+describe('2026-08-07 boss AI: pattern cycle, distance overrides, aim prediction', () => {
+  beforeEach(() => {
+    state.player = new Player('0');
+    state.enemies = [];
+    state._spawnQueue = [];
+    state.particles = [];
+    state.floatingTexts = [];
+    state.wave = 5;
+    state.bossActive = false;
+    window.rng = () => 0.5;
+  });
+  afterEach(() => { window.rng = undefined; });
+
+  function windupChoice(b, p, x, y) {
+    p.x = x; p.y = y;
+    b.attackTimer = 0; b.windupTimer = 0; b.charging = false; b.closing = false;
+    b.update(1 / 60);
+    return b.windupType;
+  }
+
+  it('cycles close/charge in the mid band with anti-repeat (no same attack twice)', () => {
+    const b = new Boss(50, 500, 300, 5);
+    state.enemies = [b];
+    const p = state.player;
+    const choices = [];
+    for (let i = 0; i < 6; i++) {
+      // keep the player in the 180-380 band (mid) so the pattern decides
+      p.x = 500 + 260; p.y = 300;
+      const c = windupChoice(b, p, 760, 300);
+      choices.push(c);
+      // advance past the windup so the next decision can fire
+      b.windupTimer = 0; b.charging = false; b.closing = false;
+    }
+    expect(choices.length).toBe(6);
+    for (let i = 1; i < choices.length; i++) {
+      expect(choices[i]).not.toBe(choices[i - 1]); // anti-repeat
+    }
+    expect(choices).toContain('close');
+    expect(choices).toContain('charge');
+  });
+
+  it('distance overrides beat the pattern: far player is always chased, adjacent player always rushed', () => {
+    const b = new Boss(50, 500, 300, 5);
+    state.enemies = [b];
+    const p = state.player;
+    // far (>380): every forced decision is close, even when the pattern says charge
+    const farChoices = [windupChoice(b, p, 960, 300), windupChoice(b, p, 960, 300), windupChoice(b, p, 960, 300)];
+    expect(farChoices).toEqual(['close', 'close', 'close']);
+    // adjacent (<180): every decision is charge
+    const nearChoices = [windupChoice(b, p, 540, 300), windupChoice(b, p, 540, 300), windupChoice(b, p, 540, 300)];
+    expect(nearChoices).toEqual(['charge', 'charge', 'charge']);
+  });
+
+  it('volleys lead the player: aim target is ahead of a moving player', () => {
+    const b = new Boss(50, 500, 300, 40); // wave 40 → fireSpreadVolley
+    state.enemies = [b];
+    const p = state.player;
+    // player moves diagonally (right + up) so the lead visibly changes the
+    // aim ANGLE (on a straight line the lead point is hidden along the ray)
+    p.x = 300; p.y = 400;
+    for (let i = 0; i < 5; i++) { p.x += 200 / 60; p.y -= 200 / 60; b.update(1 / 60); }
+    state.projectiles = [];
+    b.fireSpreadVolley(p, 3);
+    const proj = state.projectiles[1]; // center shot (proj[0] is the fan edge)
+    const ang = Math.atan2(proj.vy, proj.vx);
+    // direct aim (no lead) vs predicted aim (lead 0.18s at v≈200 px/s)
+    const direct = Math.atan2(p.y - b.y, p.x - b.x);
+    const predX = Math.max(40, Math.min(1000 - 40, p.x + 200 * 0.18));
+    const predY = Math.max(40, Math.min(700 - 40, p.y - 200 * 0.18));
+    const lead = Math.atan2(predY - b.y, predX - b.x);
+    // the lead angle is measurably rotated off the direct line toward the
+    // player's heading, and the volley uses it
+    expect(ang).toBeGreaterThan(direct + 0.05);
+    expect(ang).toBeCloseTo(lead, 2);
+  });
+});
 describe('Wave 25 UNDEFINED lock escape', () => {
   beforeEach(() => {
     state.player = new Player('0');
@@ -404,7 +487,7 @@ describe('practicalDPS ∞ factor (Task B)', () => {
     const bBase = new Boss(50, 500, 350, 5);
     state.player.charCfg = { ...state.player.charCfg, eternalCombo: true };
     const bInf = new Boss(50, 500, 350, 5);
-    expect(bInf.hp).toBe(Math.floor(32 * practicalDPS(state.player)));
+    expect(bInf.hp).toBe(Math.floor(25.6 * practicalDPS(state.player)));
     expect(bInf.hp).toBeGreaterThan(bBase.hp);
     expect(bInf.hp / bBase.hp).toBeCloseTo(1.2, 1);
   });
@@ -446,19 +529,19 @@ describe('W4 BOSS GAUNTLET (Task A): HP pool + sequencing signals', () => {
     state.gameMode = 'gauntlet';
     state.player.value = 100;
     const g5 = new Boss(50, 500, 350, 5);
-    expect(g5.hp).toBe(Math.floor(0.8 * 32 * practicalDPS(state.player)));
+    expect(g5.hp).toBe(Math.floor(0.8 * 25.6 * practicalDPS(state.player)));
     expect(g5.maxHp).toBe(g5.hp);
     const g25 = new Boss(50, 500, 350, 25);
-    expect(g25.hp).toBe(Math.floor(0.8 * 28 * practicalDPS(state.player)));
+    expect(g25.hp).toBe(Math.floor(0.8 * 22.4 * practicalDPS(state.player)));
   });
 
   it('normal mode keeps the exact baseline pool (×1)', () => {
     state.gameMode = 'normal';
     state.player.value = 100;
     const b5 = new Boss(50, 500, 350, 5);
-    expect(b5.hp).toBe(Math.floor(32 * practicalDPS(state.player)));
+    expect(b5.hp).toBe(Math.floor(25.6 * practicalDPS(state.player)));
     const b25 = new Boss(50, 500, 350, 25);
-    expect(b25.hp).toBe(Math.floor(28 * practicalDPS(state.player)));
+    expect(b25.hp).toBe(Math.floor(22.4 * practicalDPS(state.player)));
   });
 
   it('every gauntlet boss kill emits gauntletBossDefeat; the wave-25 identity also emits gauntletClear', () => {
@@ -568,11 +651,11 @@ describe('W5 boss identities (waves 30-50)', () => {
     state.player.value = 100;
     for (const [w] of IDS) {
       const b = new Boss(50, 500, 350, w);
-      expect(b.hp).toBe(Math.floor(32 * practicalDPS(state.player)));
+      expect(b.hp).toBe(Math.floor(25.6 * practicalDPS(state.player)));
     }
     state.gameMode = 'gauntlet';
     const g = new Boss(50, 500, 350, 30);
-    expect(g.hp).toBe(Math.floor(0.8 * 32 * practicalDPS(state.player)));
+    expect(g.hp).toBe(Math.floor(0.8 * 25.6 * practicalDPS(state.player)));
   });
 
   it('transitions P1 → P2 UNLEASHED at 50% HP for every new identity', () => {
