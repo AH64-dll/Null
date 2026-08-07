@@ -20,7 +20,7 @@ import { CHARACTERS } from '../data/characters.js';
 // actions by physical position first. Exported for main.js + tests.
 export const CODE_ALIAS = {
   w: 'keyw', a: 'keya', s: 'keys', d: 'keyd',
-  q: 'keyq', f: 'keyf', r: 'keyr',
+  q: 'keyq', f: 'keyf', r: 'keyr', e: 'keye', tab: 'tab',
   ' ': 'space', shift: ['shiftleft', 'shiftright'],
 };
 
@@ -295,12 +295,15 @@ export class KatanaPlayer {
     return getOperator(this.operators[this.activeOpIndex]) || getOperator('add');
   }
 
-  // TAB: cycle the active stance over the OWNED operators. 0.35s swap
+  // TAB / E: cycle the active stance over the OWNED operators (2026-08-07:
+  // dir=-1 gives a reverse cycle via the E binding — with 6 stances, forward
+  // only meant up to 5 taps to reach = (parry) mid-fight). 0.35s swap
   // cooldown prevents accidental double-swaps; FloatingText shows the symbol.
-  swapOperator() {
+  swapOperator(dir = 1) {
     if (this.swapCooldown > 0 || this.operators.length < 2) return false;
     this.swapCooldown = KatanaPlayer.SWAP_CD;
-    this.activeOpIndex = (this.activeOpIndex + 1) % this.operators.length;
+    const n = this.operators.length;
+    this.activeOpIndex = ((this.activeOpIndex + (dir < 0 ? n - 1 : 1)) % n);
     const op = this.activeOperator();
     state.floatingTexts.push(new FloatingText(
       this.x, this.y - this.size - 30, op.symbol, '#111', 0.8, null, 26

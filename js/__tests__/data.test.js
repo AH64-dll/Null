@@ -187,7 +187,7 @@ describe('data/lore.js', () => {
 
 describe('data/keys.js', () => {
   it('declares exactly the 12 gameplay actions', () => {
-    expect(Object.keys(DEFAULT_KEYS)).toHaveLength(12);
+    expect(Object.keys(DEFAULT_KEYS)).toHaveLength(13); // 2026-08-07: +swapBack (E)
     for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
       expect(keys.length).toBeGreaterThan(0);
       for (const k of keys) expect(k).toBeTypeOf('string');

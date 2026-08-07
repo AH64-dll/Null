@@ -11,6 +11,7 @@ export const DEFAULT_KEYS = {
   divide: ['f'],
   reel: ['r'],
   swap: ['tab'],
+  swapBack: ['e'],
 };
 
 export const KEY_LABELS = {
@@ -26,4 +27,5 @@ export const KEY_LABELS = {
   divide: 'Divide (\u00f7 Shot)',
   reel: 'Reel (\u221a Pull)',
   swap: 'Swap Stance (Operator)',
+  swapBack: 'Swap Stance Back',
 };

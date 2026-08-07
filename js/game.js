@@ -1488,6 +1488,7 @@ const DEFAULT_KEYS = {
   divide: ['f'],
   reel: ['r'],
   swap: ['tab'],
+  swapBack: ['e'],
 };
 
 const KEY_LABELS = {
@@ -1503,6 +1504,7 @@ const KEY_LABELS = {
   divide: 'Divide (\u00f7 Shot)',
   reel: 'Reel (\u221a Pull)',
   swap: 'Swap Stance (Operator)',
+  swapBack: 'Swap Stance Back',
 };
 
 
@@ -7643,7 +7645,7 @@ class Boss {
 // actions by physical position first. Exported for main.js + tests.
 const CODE_ALIAS = {
   w: 'keyw', a: 'keya', s: 'keys', d: 'keyd',
-  q: 'keyq', f: 'keyf', r: 'keyr',
+  q: 'keyq', f: 'keyf', r: 'keyr', e: 'keye', tab: 'tab',
   ' ': 'space', shift: ['shiftleft', 'shiftright'],
 };
 
@@ -7719,7 +7721,7 @@ class KatanaPlayer {
   // Aim assist: swing centers within 30° of the raw aim snap to a nearby
   // enemy's angle (see _snapSwingAngle). Pure function of state, no rng.
   static AIM_SNAP_HALF = (30 * Math.PI) / 180;
-  static FINISHER_KNOCKBACK = 45; // px push away from the player on finisher hit
+  static FINISHER_KNOCKBACK = 14; // px push away from the player on finisher hit
   // (2026-08-07: 14px was barely readable vs the 120px slash radius; the +
   // stance's knockback identity needs a real shove. Tests use the constant.)
   static PISTOL_DMG = 14;        // base pistol damage (scaled by effectiveValue)
@@ -7915,12 +7917,15 @@ class KatanaPlayer {
     return getOperator(this.operators[this.activeOpIndex]) || getOperator('add');
   }
 
-  // TAB: cycle the active stance over the OWNED operators. 0.35s swap
+  // TAB / E: cycle the active stance over the OWNED operators (2026-08-07:
+  // dir=-1 gives a reverse cycle via the E binding — with 6 stances, forward
+  // only meant up to 5 taps to reach = (parry) mid-fight). 0.35s swap
   // cooldown prevents accidental double-swaps; FloatingText shows the symbol.
-  swapOperator() {
+  swapOperator(dir = 1) {
     if (this.swapCooldown > 0 || this.operators.length < 2) return false;
     this.swapCooldown = KatanaPlayer.SWAP_CD;
-    this.activeOpIndex = (this.activeOpIndex + 1) % this.operators.length;
+    const n = this.operators.length;
+    this.activeOpIndex = ((this.activeOpIndex + (dir < 0 ? n - 1 : 1)) % n);
     const op = this.activeOperator();
     state.floatingTexts.push(new FloatingText(
       this.x, this.y - this.size - 30, op.symbol, '#111', 0.8, null, 26
@@ -12211,7 +12216,8 @@ function handleAction(action) {
     case 'special': state.player.factorialBurst(); break;
     case 'divide': state.player.divideShot(state.aimAngle); break;
     case 'reel': state.player.rootReel(); break;
-    case 'swap': state.player.swapOperator(); break;
+    case 'swap': state.player.swapOperator(1); break;
+    case 'swapBack': state.player.swapOperator(-1); break;
   }
 }
 

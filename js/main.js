@@ -1714,7 +1714,8 @@ function handleAction(action) {
     case 'special': state.player.factorialBurst(); break;
     case 'divide': state.player.divideShot(state.aimAngle); break;
     case 'reel': state.player.rootReel(); break;
-    case 'swap': state.player.swapOperator(); break;
+    case 'swap': state.player.swapOperator(1); break;
+    case 'swapBack': state.player.swapOperator(-1); break;
   }
 }
 
