@@ -181,12 +181,12 @@ const ACHIEVEMENTS = [
   { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)',                 check: () => state.selectedChar === 'h' && state.wave >= 10 },
   { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)',            check: () => state.selectedChar === 'i' && state.wave >= 10 },
   { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)',       check: () => state.selectedChar === '-1' && state.wave >= 10 },
-  // W4 (Task E): the Warden's Index — every one of the 27 enemy types killed
-  // at least once (kills persist across runs via nz_bestiary; state.bestiary
+  // W4 (Task E): the Warden's Index — every enemy type killed at least once
+  // (kills persist across runs via nz_bestiary; state.bestiary
   // is loaded in initGame and never reset). The completion fanfare fires in
   // the bestiary kill hook (playBestiaryComplete) — checkAchievements only
   // owns the roster unlock + trophy banner.
-  { id: 'ledgerComplete', name: 'Ledger Complete', desc: 'Fill every entry in the Warden\'s Index (27 types)', check: () => {
+  { id: 'ledgerComplete', name: 'Ledger Complete', desc: 'Fill every entry in the Warden\'s Index (' + ENEMY_TYPES.length + ' types)', check: () => {
     const b = state.bestiary || {};
     const types = Object.keys(b);
     return types.length >= ENEMY_TYPES.length && types.every(id => b[id] && b[id].kills > 0);
@@ -694,6 +694,7 @@ export function initGame() {
   state.powerups = [];
   state.score = 0;
   state.kills = 0;
+  state.lastHitSource = null;
   state.gameTime = 0;
   state.spawnTimer = 0;
   state.difficulty = 1;
@@ -804,7 +805,10 @@ export function initGame() {
   for (let i = 0; i < 20; i++) {
     state.mathSymbols.push(new MathSymbol());
   }
-  state.accessibilityMode = document.getElementById('accessibility-toggle').checked;
+  // Guarded for the element missing (headless tests / partial DOM) exactly
+  // like the high-contrast read below.
+  const accEl = document.getElementById('accessibility-toggle');
+  state.accessibilityMode = accEl ? accEl.checked : false;
   // W6 X2 high-contrast (Task D declares the key; Task E wires the toggle):
   // re-read per run exactly like accessibilityMode above. Guarded for the
   // element missing (headless tests run before Task D's index.html lands).
@@ -1163,6 +1167,11 @@ export function update(dt, playerDt = dt) {
     }
   }
   state.floatingTexts = state.floatingTexts.filter(f => { f.update(dt); return f.alive; });
+  if (state.floatingTexts.length > PARTICLE_CAP) {
+    // 2026-08-07 (game-improvement): hard cap mirroring PARTICLE_CAP — the
+    // root black-hole stance can push dozens of floating texts per frame.
+    state.floatingTexts = state.floatingTexts.slice(-PARTICLE_CAP);
+  }
 
   state.pickups = state.pickups.filter(p => {
     p.update(dt);
@@ -1297,14 +1306,23 @@ export function update(dt, playerDt = dt) {
   for (const s of state.mathSymbols) s.update(dt);
   updateHazards(dt);
 
-  if (rng() < 0.3) {
-    const dust = new Particle(
-      rand(0, W), H + 5,
-      rand(-0.2, 0.2), rand(-1.0, -0.3),
-      rand(1, 3), 'rgba(0,0,0,0.04)', rand(3, 8)
-    );
-    dust.ambient = true; // lowest culling priority (see PARTICLE_CAP)
-    state.particles.push(dust);
+  // Ambient dust (2026-08-07): was rng()<0.3 + 6 rand() draws per frame —
+  // a continuous drain on the SEEDED sim stream that also made a run's
+  // outcome depend on how many frames it rendered (60 vs 120 Hz). Now a
+  // deterministic hash of (gameTime, index) picks the ~30% of frames that
+  // spawn dust and the dust's parameters — visual-only, zero rng consumed.
+  {
+    const dustFrame = Math.floor(state.gameTime * 60);
+    if (((dustFrame * 2654435761) >>> 0) % 100 < 30) {
+      const k = (dustFrame * 40503) >>> 0;
+      const dust = new Particle(
+        (k % 1000) / 1000 * W, H + 5,
+        (((k >>> 7) % 41) / 100) - 0.2, -0.3 - (((k >>> 13) % 70) / 100),
+        1 + ((k >>> 3) % 3), 'rgba(0,0,0,0.04)', 3 + ((k >>> 11) % 6)
+      );
+      dust.ambient = true; // lowest culling priority (see PARTICLE_CAP)
+      state.particles.push(dust);
+    }
   }
 
   if (state.player.dashTimer > 0) {

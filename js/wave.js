@@ -157,10 +157,13 @@ function rollEventType() {
   const gate = rng();
   if (!(gate < 0.25)) return null;
   const eligible = [];
-  const ids = state.wave < 25
-    ? ['fibonacci', 'primeLockdown', 'division']
-    : Object.keys(EVENT_ELIGIBILITY);
-  for (const id of ids) {
+  // 2026-08-07 (game-improvement): the W8 expansion added seven event types
+  // (limit/zeroHour/goldenRatio/mirrorDim/drift/inverseSummer/ledgerW25) with
+  // eligibility waves 8-25, but the picker below wave 25 only ever considered
+  // the three W3 events — so a normal 1-25 run never saw them (endless-only).
+  // Use the full eligibility table for every wave; Object.keys order is the
+  // stable pick order (insertion order == seeded determinism).
+  for (const id of Object.keys(EVENT_ELIGIBILITY)) {
     if (state.wave >= EVENT_ELIGIBILITY[id]) eligible.push(id);
   }
   if (state.gameMode === 'endless' && state.wave >= 14 && state.wave < 25

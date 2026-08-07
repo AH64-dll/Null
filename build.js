@@ -42,6 +42,27 @@ output += '// All game logic in a single file for file:// protocol compatibility
 // into ONE script scope, so a name declared at top level in two files is a
 // hard SyntaxError at page load (e.g. PARTICLE_CAP in effects.js + main.js).
 // `node build.js` succeeds while the browser breaks — fail the build instead.
+// Completeness guard (2026-08-07): every source file under js/ and data/
+// must be listed in ORDER — a forgotten file would otherwise fail ONLY in
+// the browser (missing identifier at page load) while the build stays green.
+import { readdirSync } from 'fs';
+{
+  const dirs = ['js', 'data'];
+  const missing = [];
+  for (const dir of dirs) {
+    for (const f of readdirSync(join(__dirname, dir))) {
+      if (!f.endsWith('.js')) continue;
+      if (dir === 'js' && (f === 'game.js')) continue; // generated output
+      const rel = `${dir}/${f}`;
+      if (!ORDER.includes(rel)) missing.push(rel);
+    }
+  }
+  if (missing.length > 0) {
+    console.error('Build failed: source files missing from build.js ORDER:', missing.join(', '));
+    process.exit(1);
+  }
+}
+
 const declNames = new Map(); // name -> [file, line]
 for (const rel of ORDER) {
   const code = readFileSync(join(__dirname, rel), 'utf-8');

@@ -172,7 +172,7 @@ export class SlashTrail {
     this.angle = angle;
     this.radius = radius;
     this.arc = arc;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.life = duration || 0.35;
     this.maxLife = this.life;
     this.alive = true;
@@ -229,7 +229,7 @@ export class HitSpark {
   // Damage-scaled impact burst: bigger, brighter, faster with more damage.
   constructor(x, y, dmg, color, scale) {
     this.x = x; this.y = y;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.scale = scale || 1;
     this.life = 0.25; this.maxLife = 0.25; this.alive = true;
     const size = (5 + Math.min(dmg, 60) * 0.12) * this.scale;
@@ -273,7 +273,7 @@ export class HitSpark {
 export class LaserTracer {
   constructor(x1, y1, x2, y2, color, width) {
     this.x1 = x1; this.y1 = y1; this.x2 = x2; this.y2 = y2;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.width = width || 4;
     this.life = 0.15; this.maxLife = 0.15; this.alive = true;
   }
@@ -424,7 +424,7 @@ export class MathSymbol {
 export class ExpandingRing {
   constructor(x, y, color) {
     this.x = x; this.y = y;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.life = 0.3; this.maxLife = 0.3;
     this.alive = true;
     this.maxRadius = 0;
@@ -475,7 +475,7 @@ export class BurstRing {
     const r = this.radius * (0.15 + 0.85 * t);
     g.save();
     g.globalAlpha = alpha * 0.45;
-    g.strokeStyle = '#00e5ff';
+    g.strokeStyle = '#d4a017';
     g.lineWidth = 3;
     g.beginPath();
     g.arc(this.x, this.y, r, 0, Math.PI * 2);
@@ -529,10 +529,10 @@ export class DivideGlyph {
       if (dist(this, e) < (e.size || 10) * 0.5 + 6) {
         e.divisorTimer = 4;
         if (state.floatingTexts) {
-          state.floatingTexts.push(new FloatingText(e.x, e.y - 16, '÷', '#00e5ff', 0.5, null, 15));
+          state.floatingTexts.push(new FloatingText(e.x, e.y - 16, '÷', '#d4a017', 0.5, null, 15));
         }
         for (let i = 0; i < 6; i++) {
-          state.particles.push(new Particle(this.x, this.y, rand(-4, 4), rand(-4, 4), rand(2, 5), i % 2 === 0 ? '#00e5ff' : '#222', rand(0.2, 0.4)));
+          state.particles.push(new Particle(this.x, this.y, rand(-4, 4), rand(-4, 4), rand(2, 5), i % 2 === 0 ? '#d4a017' : '#222', rand(0.2, 0.4)));
         }
         this.alive = false;
         return;
@@ -549,7 +549,7 @@ export class DivideGlyph {
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = '#222';
     g.fillText('÷', 0, 0);
-    g.strokeStyle = '#00e5ff';
+    g.strokeStyle = '#d4a017';
     g.lineWidth = 1.5;
     g.beginPath();
     g.arc(0, 0, 15, 0, Math.PI * 2);

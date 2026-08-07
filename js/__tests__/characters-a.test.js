@@ -234,7 +234,7 @@ describe('π Pi — circumference wheel', () => {
     p.piWheelAngle = 0;
     p._updatePiWheel(0.016);
     expect(e.takeDamage).toHaveBeenCalledTimes(1);
-    expect(e.takeDamage).toHaveBeenCalledWith(10 + 0.15 * 100, p);
+    expect(e.takeDamage).toHaveBeenCalledWith(10 + 0.15 * 100, p, 'melee');
   });
 
   it('respects the 0.33s per-enemy cooldown (gameTime-clocked)', () => {
@@ -314,7 +314,7 @@ describe('π Pi — circumference wheel', () => {
     const hit = p._applySwingHit();
     expect(hit).toBe(true);
     const base = KatanaPlayer.STEP_DMG[0] + effectiveValue(p.value) * 0.2;
-    expect(e.takeDamage).toHaveBeenCalledWith(base * KatanaPlayer.PI_SWORD_MULT, p);
+    expect(e.takeDamage).toHaveBeenCalledWith(base * KatanaPlayer.PI_SWORD_MULT, p, 'melee');
   });
 
   it('20% step-lock whiffs the swing without advancing the combo', () => {
@@ -371,7 +371,7 @@ describe('Wave-7 flag isolation', () => {
     p._doSwing(0);
     expect(p._applySwingHit()).toBe(true);
     const base = KatanaPlayer.STEP_DMG[0] + effectiveValue(0) * 0.2;
-    expect(e.takeDamage).toHaveBeenCalledWith(base, p); // no ×0.85 penalty
+    expect(e.takeDamage).toHaveBeenCalledWith(base, p, 'melee'); // no ×0.85 penalty
     expect(p.rootStacks).toBe(0);
     expect(p.piWheelAngle).toBe(0);
   });

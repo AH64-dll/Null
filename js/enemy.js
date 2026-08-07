@@ -14,9 +14,11 @@ export { getHpMult };
 // Explosives only arm their fuse once the player is this close (or attacks them).
 const EXPLOSIVE_AGGRO = 360;
 
-// W8 modulus |x| (Task B): melee-range hits (≤ 90px — the sword's reach at
-// the player's feet) roll a 30% chance to reflect 30% of the hit back at the
-// player. rng()-gated (seeded, deterministic — never Math.random).
+// W8 modulus |x| (Task B): sword-family hits roll a 30% chance to reflect
+// 30% of the hit back at the player. Source-gated on 'melee' since 2026-08-07
+// (pistol shots no longer reflect — see the damage-time gate below). The
+// ≤90px range check remains as a secondary guard. rng()-gated (seeded,
+// deterministic — never Math.random).
 const MODULUS_REFLECT_RANGE = 90;
 const MODULUS_REFLECT_CHANCE = 0.3;
 const MODULUS_REFLECT_AMOUNT = 0.3;
@@ -385,8 +387,15 @@ export class Enemy {
     // rng() < 0.3 per melee hit; the roll happens at damage time on this
     // enemy (no per-enemy state to reset).
     if (this.type === 'modulus') {
+      // 2026-08-07 (game-improvement): reflect is now SOURCE-gated — only
+      // sword-family hits (source === 'melee') can reflect. The old
+      // proximity approximation let point-blank pistol shots reflect ~30%
+      // of a ×4 charge back at the player (a one-shot at wave 18+). The
+      // distance check is kept as a secondary guard for non-player melee
+      // (e.g. a reflected bullet counting as melee would still need range).
       const attacker = playerRef;
       if (attacker && typeof attacker.x === 'number' && typeof attacker.y === 'number'
+          && source === 'melee'
           && Math.hypot(this.x - attacker.x, this.y - attacker.y) <= MODULUS_REFLECT_RANGE
           && !NON_PLAYER_ATTACK_SOURCES.has(source)
           && rng() < MODULUS_REFLECT_CHANCE) {
@@ -903,7 +912,7 @@ export class Enemy {
     const range = 160;
     const player = state.player;
     if (player && Math.hypot(player.x - this.x, player.y - this.y) < range + player.size * 0.5) {
-      player.takeDamage(this.damage * 2);
+      player.takeDamage(this.damage * 2, this.type);
     }
     state.screenShake = Math.min(state.screenShake + 4, 8);
     state.flashAlpha = Math.max(state.flashAlpha || 0, 0.2);
@@ -1252,7 +1261,7 @@ export class Enemy {
           const dRing = Math.hypot(player.x - this.x, player.y - this.y);
           if (dRing <= ring.r && dRing > prevR - 1) {
             ring.hitPlayer = true;
-            player.takeDamage(this.damage * 0.5);
+            player.takeDamage(this.damage * 0.5, this.type);
           }
         }
       }
@@ -1460,7 +1469,7 @@ export class Enemy {
           const surgeD = this.size * 3;
           const sd = Math.hypot(player.x - this.x, player.y - this.y);
           if (sd < surgeD && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-            player.takeDamage(this.damage * 0.6);
+            player.takeDamage(this.damage * 0.6, this.type);
             const pushAngle = Math.atan2(player.y - this.y, player.x - this.x);
             player.x += Math.cos(pushAngle) * 30;
             player.y += Math.sin(pushAngle) * 30;
@@ -1491,7 +1500,7 @@ export class Enemy {
       if (d < reach) {
         if (this.meleeCooldown <= 0) {
           this.meleeTimer = 0.18;
-          player.takeDamage(this.damage * 0.4);
+          player.takeDamage(this.damage * 0.4, this.type);
           this.meleeCooldown = 0.8;
           const pushA = Math.atan2(dy, dx);
           this.x -= Math.cos(pushA) * 6;
@@ -1580,7 +1589,7 @@ export class Enemy {
           !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         for (const cell of this.plotTrail) {
           if (Math.hypot(player.x - cell.x, player.y - cell.y) < this.plotTrailRadius + player.size * 0.5) {
-            player.takeDamage(this.damage * 0.2);
+            player.takeDamage(this.damage * 0.2, this.type);
             this.contactCd = 0.5;
             break;
           }
@@ -1646,7 +1655,7 @@ export class Enemy {
       if (phaseGate || this.type === 'epsilon') {
         // Radix (√) contact deals 0.25× (per-hit shaping already weakens
         // incoming damage; its own touch is also dampened).
-        player.takeDamage(this.damage * (this.type === 'radix' ? 0.25 : 0.3));
+        player.takeDamage(this.damage * (this.type === 'radix' ? 0.25 : 0.3), this.type);
         if (this.type === 'negative') {
           player.ledgerDeficit = 3.0;
         }
@@ -1743,9 +1752,16 @@ export class Enemy {
     }
 
     if (this.type === 'elite') {
-      const eliteGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
-      eliteGrad.addColorStop(0, 'rgba(180, 150, 50, 0.12)');
-      eliteGrad.addColorStop(1, 'rgba(180, 150, 50, 0)');
+      // 2026-08-07 (game-improvement): cached gradient — the old code
+      // allocated a radial gradient per elite per frame (dozens/frame in
+      // elite waves). Rebuilt only when size changes.
+      if (!this._eliteGrad || this._eliteGradSize !== this.size) {
+        this._eliteGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
+        this._eliteGrad.addColorStop(0, 'rgba(180, 150, 50, 0.12)');
+        this._eliteGrad.addColorStop(1, 'rgba(180, 150, 50, 0)');
+        this._eliteGradSize = this.size;
+      }
+      const eliteGrad = this._eliteGrad;
       ctx.fillStyle = eliteGrad;
       ctx.beginPath();
       ctx.arc(0, 0, this.size * 1.5, 0, Math.PI * 2);

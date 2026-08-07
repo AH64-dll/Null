@@ -80,14 +80,16 @@
           <h3>CONTROLS</h3>
           <div class="controls-info">
             <p><strong id="ctrl-move">W A S D</strong> — Move</p>
-            <p><strong id="ctrl-gun">LMB</strong> — Pistol (Ranged)</p>
+            <p><strong id="ctrl-gun">LMB</strong> — Pistol (hold to charge, release to fire)</p>
             <p><strong id="ctrl-sword">RMB</strong> — Sword (Melee)</p>
+            <p><strong id="ctrl-sword-mmb">MMB</strong> — Sword (melee)</p>
             <p><strong id="ctrl-dash">SHIFT</strong> — Dash (Perfect Dodge)</p>
             <p><strong id="ctrl-blink">SPACE</strong> — Blink (Teleport)</p>
             <p><strong id="ctrl-swap">TAB</strong> — Swap Stance (Operators)</p>
             <p><strong id="ctrl-special">Q</strong> — Factorial Burst</p>
             <p><strong id="ctrl-divide">F</strong> — Divide Shot</p>
             <p><strong id="ctrl-reel">R</strong> — Root Reel</p>
+            <p class="controls-hint">TAB — swap stance · Q/F/R — burst / divide / reel</p>
           </div>
         </div>
 
@@ -166,6 +168,20 @@
           </div>
         </div>
       </div>
+      <!-- OPERATORS explainer (2026-08-07): the six stances from
+           data/operators.js — symbol — name: desc, ledger strip under the
+           controls/settings row. -->
+      <div class="operators-strip" id="operators-strip">
+        <h3>OPERATORS</h3>
+        <div class="operators-grid">
+          <p><span class="op-symbol">+</span> — <strong>Adder</strong>: Precise beam, wide slash, knockback</p>
+          <p><span class="op-symbol">×</span> — <strong>Multiplier</strong>: Volley of homing missiles</p>
+          <p><span class="op-symbol">−</span> — <strong>Subtractor</strong>: Lifedrain scatter shot</p>
+          <p><span class="op-symbol">√</span> — <strong>Radix</strong>: Gravity well at the aim point</p>
+          <p><span class="op-symbol">÷</span> — <strong>Divider</strong>: Explosive missile that splits</p>
+          <p><span class="op-symbol">=</span> — <strong>Equalizer</strong>: Parry window on sword, fast heavy homing bolt</p>
+        </div>
+      </div>
     </div>
 
     <div id="achievements-viewer" class="hidden">
@@ -222,6 +238,8 @@
       <h1>PAUSED</h1>
       <p>the count holds its breath</p>
       <button id="resume-btn">RESUME</button>
+      <button id="btn-restart">RESTART RUN</button>
+      <button id="btn-quit">QUIT TO MENU</button>
     </div>
   </div>
 </div>

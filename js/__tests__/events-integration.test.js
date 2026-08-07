@@ -160,7 +160,7 @@ describe('W3 waveStart event wiring (Task E)', () => {
     fresh();
     const startSpy = vi.spyOn(audioNs, 'playEventStart');
     state.wave = 7;
-    const restore = scriptedRng([0.1]); // 0.1 < 0.25 → event rolls; wave 8 → only fibonacci eligible
+    const restore = scriptedRng([0.1, 0.001]); // gate passes; pick index 0 of [fib, limit, zeroHour, goldenRatio]
     try {
       startWave();
     } finally {
@@ -178,7 +178,7 @@ describe('W3 waveStart event wiring (Task E)', () => {
     fresh();
     const startSpy = vi.spyOn(audioNs, 'playEventStart');
     state.wave = 13;
-    const restore = scriptedRng([0.1, 0.9]); // roll fires; pick index 2 of [fib, prime, division]
+    const restore = scriptedRng([0.1, 0.28]); // gate passes; pick index 2 of 9 eligible → division
     try {
       startWave();
     } finally {
@@ -194,7 +194,7 @@ describe('W3 waveStart event wiring (Task E)', () => {
   it('a rolled prime lockdown event resets the kill counter and keeps scoreMult 1', () => {
     fresh();
     state.wave = 13;
-    const restore = scriptedRng([0.1, 0.5]); // pick index 1 of [fib, prime, division]
+    const restore = scriptedRng([0.1, 0.17]); // gate passes; pick index 1 of 9 → primeLockdown
     try {
       startWave();
     } finally {

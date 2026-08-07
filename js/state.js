@@ -21,6 +21,8 @@ export const state = {
   clone: null,
   score: 0,
   kills: 0,
+  // lastHitSource: 2026-08-07 — what killed the player (enemy type / boss / hazard / projectile label). Death epilogue reads it.
+  lastHitSource: null,
   gameTime: 0,
   combo: 0,
   comboTimer: 0,

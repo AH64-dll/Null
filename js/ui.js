@@ -600,7 +600,13 @@ export function showEpilogue(isWin = false) {
   document.getElementById('final-build').textContent = '—';
 
   const epIdx = Math.min(Math.floor(state.wave / 5), 5);
-  document.getElementById('epilogue-text').textContent = EPILOGUE_LINES[epIdx] || '...the counting resumes elsewhere.';
+  let epilogueLine = EPILOGUE_LINES[epIdx] || '...the counting resumes elsewhere.';
+  // 2026-08-07 (game-improvement): death-cause feedback — the ledger records
+  // what ended the count. Win runs keep the pure epilogue line.
+  if (!isWin && state.lastHitSource) {
+    epilogueLine += `\n\nSlain by ${state.lastHitSource}.`;
+  }
+  document.getElementById('epilogue-text').textContent = epilogueLine;
 
   if (state.wave > state.bestWave) {
     state.bestWave = state.wave;
@@ -635,3 +641,20 @@ export function showEpilogue(isWin = false) {
 
   document.getElementById('game-over').classList.remove('hidden');
 }
+
+// ── Pause menu: RESTART RUN / QUIT TO MENU (2026-08-07) ──
+// Buttons live in index.html (#btn-restart, #btn-quit). main.js owns the
+// Escape/P pause toggle and the RESUME wiring; ui.js cannot import main.js
+// (main.js imports ui.js — that would be circular), and there is no existing
+// restart/quit helper in ui.js to reuse, so both buttons hard-reload the
+// page: location.reload() is the simplest reliable restart / quit-to-menu
+// (the page boots to the title screen and main.js re-inits state/audio on
+// load). game.js loads after the DOM is parsed (script tag at the end of
+// <body>), so module-load wiring is safe; the getElementById guards keep
+// this a no-op in test environments (happy-dom) without the buttons.
+(function wirePauseMenuButtons() {
+  const restartBtn = document.getElementById('btn-restart');
+  const quitBtn = document.getElementById('btn-quit');
+  if (restartBtn) restartBtn.addEventListener('click', () => { location.reload(); });
+  if (quitBtn) quitBtn.addEventListener('click', () => { location.reload(); });
+})();

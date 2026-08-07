@@ -132,10 +132,10 @@ export class OperatorMissile {
       const a = dir + (i - 3.5) * 0.35;
       state.particles.push(new Particle(
         this.x, this.y, Math.cos(a) * 5, Math.sin(a) * 5, 3,
-        i % 2 === 0 ? '#00e5ff' : '#222', 0.3
+        i % 2 === 0 ? '#d4a017' : '#222', 0.3
       ));
     }
-    state.particles.push(new ExpandingRing(this.x, this.y, '#00e5ff'));
+    state.particles.push(new ExpandingRing(this.x, this.y, '#d4a017'));
     if (this.split) {
       // 3 fragments at fixed ±0.5 rad offsets around the flight direction.
       for (let i = 0; i < 3; i++) {
@@ -155,7 +155,7 @@ export class OperatorMissile {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#222';
     ctx.fillText(this.symbol, 0, 0);
-    ctx.strokeStyle = '#00e5ff';
+    ctx.strokeStyle = '#d4a017';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, 12, 0, Math.PI * 2);
@@ -202,7 +202,7 @@ export class OperatorFragment {
     const alpha = clamp(this.life / this.maxLife, 0, 1);
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#00e5ff';
+    ctx.fillStyle = '#d4a017';
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
     ctx.fill();
@@ -438,7 +438,7 @@ export class OperatorHomingBolt {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#222';
     ctx.fillText('=', 0, 0);
-    ctx.strokeStyle = '#00e5ff';
+    ctx.strokeStyle = '#d4a017';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, 11, 0, Math.PI * 2);

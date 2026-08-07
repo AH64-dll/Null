@@ -34,7 +34,7 @@ function updatePillars(dt) {
           ));
         }
         if (state.player && Math.hypot(state.player.x - z.x, state.player.y - z.y) < z.radius) {
-          state.player.takeDamage(8 + state.wave * 0.5);
+          state.player.takeDamage(8 + state.wave * 0.5, 'pillar');
         }
       }
     } else {
@@ -108,7 +108,7 @@ function updateBinaryGrid(dt) {
     const row = clamp(Math.floor(state.player.y / CELL_H), 0, GRID_ROWS - 1);
     const idx = row * GRID_COLS + col;
     if (idx < state.gridState.length && state.gridState[idx]) {
-      state.player.takeDamage(2 * dt);
+      state.player.takeDamage(2 * dt, 'binaryGrid');
       for (let i = 0; i < 1; i++) {
         state.particles.push(new Particle(
           state.player.x + rand(-6, 6), state.player.y + rand(-6, 6),
@@ -188,7 +188,7 @@ function updateGravityWells(dt) {
         state.player.x += ((w.x - state.player.x) / d) * pull;
         state.player.y += ((w.y - state.player.y) / d) * pull;
         if (d < 20) {
-          state.player.takeDamage(4 * dt);
+          state.player.takeDamage(4 * dt, 'shardField');
         }
       }
     }
@@ -267,7 +267,7 @@ function updateArenaContraction(dt) {
     const px = clamped(state.player.x, margin, W - margin);
     const py = clamped(state.player.y, margin, H - margin);
     if (px !== state.player.x || py !== state.player.y) {
-      state.player.takeDamage(5 * dt);
+      state.player.takeDamage(5 * dt, 'arena');
       state.player.x = px;
       state.player.y = py;
     }

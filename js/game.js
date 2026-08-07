@@ -296,6 +296,8 @@ const state = {
   clone: null,
   score: 0,
   kills: 0,
+  // lastHitSource: 2026-08-07 — what killed the player (enemy type / boss / hazard / projectile label). Death epilogue reads it.
+  lastHitSource: null,
   gameTime: 0,
   combo: 0,
   comboTimer: 0,
@@ -928,6 +930,26 @@ function playSpecial() {
 }
 
 // W2 "÷" Divide & Conquer throw: short descending blip.
+
+// ── 2026-08-07 (game-improvement): per-stance signature SFX ──────────────
+// Each operator stance now has its own fire tone instead of the shared
+// playGun, so the six stances READ as six different weapons.
+
+// ADD (+) — beam: crisp single report, bright fundamental.
+function playStanceAdd() { playTone(880, 0.05, 'square', 0.045); playTone(1320, 0.03, 'sine', 0.03); }
+
+// MULTIPLY (×) — 5-missile volley: quick rising chirp (volley feel).
+function playStanceMultiply() { playTone(700, 0.04, 'sawtooth', 0.035); playTone(1050, 0.06, 'sine', 0.03); }
+
+// SUBTRACT (−) — lifedrain pellets: hollow, slightly descending.
+function playStanceSubtract() { playTone(520, 0.07, 'triangle', 0.04); playTone(390, 0.09, 'sine', 0.03); }
+
+// ROOT (√) — black hole: deep low thump + long dark swell.
+function playStanceRoot() { playTone(140, 0.22, 'sine', 0.06); playTone(70, 0.35, 'triangle', 0.04); }
+
+// EQUALS (=) — parry bolt: bright ring, slightly delayed shimmer.
+function playStanceEquals() { playTone(980, 0.06, 'square', 0.04); setTimeout(() => playTone(1470, 0.08, 'sine', 0.025), 60); }
+
 function playDivide() {
   playSweep(600, 240, 0.1, 'sine', 0.05);
 }
@@ -1303,47 +1325,47 @@ const ENEMY_TYPES = [
   { id: 'kRanged',    class: 'standard', weight: 0.12, hpMult: 1.8, hpFlat: 3,  speedMin: 0.6,  speedScale: 0.018,  speedCap: 1.0,  sizeBase: 22, sizeScale: 0.4,  sizeCap: 25, dmgMult: 0.3, shootInterval: 1.0, shootIntervalRand: 1.0, preferredDistMin: 220, preferredDistRange: 120 },
   // ---- W3 expansion (Task A): 8 new types ----
   // n! Factorial — value ×= tick every 2.5s (1→2→3→…), HP refills, grows.
-  { id: 'factorial',  class: 'standard', weight: 0.6, hpMult: 1.4, hpFlat: 5,  speedMin: 0.35, speedScale: 0.01,   speedCap: 0.7,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, growthInterval: 2.5 },
+  { id: 'factorial',  class: 'standard', weight: 0.3, hpMult: 1.4, hpFlat: 5,  speedMin: 0.35, speedScale: 0.01,   speedCap: 0.7,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, growthInterval: 2.5 },
   // Amicable pair 220/284 — mirrored orbit, half-mirrored damage, grief.
-  { id: 'amicable',   class: 'standard', weight: 0.6, hpMult: 2.5, hpFlat: 6,  speedMin: 0.6,  speedScale: 0.02,   speedCap: 1.2,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
+  { id: 'amicable',   class: 'standard', weight: 0.28, hpMult: 2.5, hpFlat: 6,  speedMin: 0.6,  speedScale: 0.02,   speedCap: 1.2,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
   // √ Radix — per-hit damage shaped to max(1, floor(√dmg)); weak contact.
-  { id: 'radix',      class: 'standard', weight: 0.6, hpMult: 1.6, hpFlat: 5,  speedMin: 0.5,  speedScale: 0.015,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 26, dmgMult: 0.3 },
+  { id: 'radix',      class: 'standard', weight: 0.26, hpMult: 1.6, hpFlat: 5,  speedMin: 0.5,  speedScale: 0.015,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 26, dmgMult: 0.3 },
   // lim Converger — homing shots that converge; any damage resets.
-  { id: 'lim',        class: 'standard', weight: 0.6, hpMult: 1.8, hpFlat: 5,  speedMin: 0.7,  speedScale: 0.02,   speedCap: 1.3,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, limInterval: 2.2 },
+  { id: 'lim',        class: 'standard', weight: 0.22, hpMult: 1.8, hpFlat: 5,  speedMin: 0.7,  speedScale: 0.02,   speedCap: 1.3,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, limInterval: 2.2 },
   // φ Phi — regens while unhit; any hit pauses regen 3s.
-  { id: 'phi',        class: 'standard', weight: 0.6, hpMult: 3,   hpFlat: 8,  speedMin: 0.4,  speedScale: 0.012,  speedCap: 0.8,  sizeBase: 26, sizeScale: 0.45, sizeCap: 30, dmgMult: 0.3 },
+  { id: 'phi',        class: 'standard', weight: 0.18, hpMult: 3,   hpFlat: 8,  speedMin: 0.4,  speedScale: 0.012,  speedCap: 0.8,  sizeBase: 26, sizeScale: 0.45, sizeCap: 30, dmgMult: 0.3 },
   // π Ring-Emitter — expanding shockwave rings, up to 3 alive.
-  { id: 'pi',         class: 'standard', weight: 0.6, hpMult: 1.2, hpFlat: 4,  speedMin: 0.4,  speedScale: 0.012,  speedCap: 0.8,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, ringInterval: 3.0, ringTelegraph: 0.4, ringLife: 2.3, ringStartR: 40, ringMaxR: 500, ringMaxAlive: 3 },
+  { id: 'pi',         class: 'standard', weight: 0.18, hpMult: 1.2, hpFlat: 4,  speedMin: 0.4,  speedScale: 0.012,  speedCap: 0.8,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, ringInterval: 3.0, ringTelegraph: 0.4, ringLife: 2.3, ringStartR: 40, ringMaxR: 500, ringMaxAlive: 3 },
   // ∅ Canceller — death pulse cuts 30% HP from nearby enemies into payout.
-  { id: 'canceller',  class: 'standard', weight: 0.6, hpMult: 1.5, hpFlat: 3,  speedMin: 0.5,  speedScale: 0.015,  speedCap: 1.0,  sizeBase: 26, sizeScale: 0.4,  sizeCap: 30, dmgMult: 0.3, pulseRadius: 130, pulseCut: 0.3 },
+  { id: 'canceller',  class: 'standard', weight: 0.24, hpMult: 1.5, hpFlat: 3,  speedMin: 0.5,  speedScale: 0.015,  speedCap: 1.0,  sizeBase: 26, sizeScale: 0.4,  sizeCap: 30, dmgMult: 0.3, pulseRadius: 130, pulseCut: 0.3 },
   // Σ Summation — every 5s absorbs the nearest non-Σ enemy; interruptible.
-  { id: 'summation',  class: 'standard', weight: 0.6, hpMult: 2,   hpFlat: 4,  speedMin: 0.45, speedScale: 0.013,  speedCap: 0.9,  sizeBase: 26, sizeScale: 0.45, sizeCap: 32, dmgMult: 0.3, absorbInterval: 5.0, absorbWindup: 1.0, absorbRange: 300 },
+  { id: 'summation',  class: 'standard', weight: 0.22, hpMult: 2,   hpFlat: 4,  speedMin: 0.45, speedScale: 0.013,  speedCap: 0.9,  sizeBase: 26, sizeScale: 0.45, sizeCap: 32, dmgMult: 0.3, absorbInterval: 5.0, absorbWindup: 1.0, absorbRange: 300 },
   // ---- W8 tier-2 expansion (Task A): 10 new types ----
   // f⁻¹ Inverse — a perfect-dodge COUNTER landing on it fires a 1.5× shockwave
   // back at the player (takeDamage source 'counter'); the counter still kills.
-  { id: 'inverse',    class: 'standard', weight: 0.6, hpMult: 2,   hpFlat: 5,  speedMin: 0.55, speedScale: 0.018,  speedCap: 1.1,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
+  { id: 'inverse',    class: 'standard', weight: 0.28, hpMult: 2,   hpFlat: 5,  speedMin: 0.55, speedScale: 0.018,  speedCap: 1.1,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
   // p/q Denominator — the player standing still 1.5s → +200% speed, +50% dmg,
   // and one fodder spawn; moving clears the buff.
-  { id: 'denominator',class: 'standard', weight: 0.6, hpMult: 2,   hpFlat: 5,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
+  { id: 'denominator',class: 'standard', weight: 0.26, hpMult: 2,   hpFlat: 5,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
   // e Mirror — every 6s (state.gameTime boundary) its value copies the
   // player's effective value; HP/damage re-scale from value.
-  { id: 'mirror',     class: 'standard', weight: 0.6, hpMult: 2,   hpFlat: 6,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
+  { id: 'mirror',     class: 'standard', weight: 0.16, hpMult: 2,   hpFlat: 6,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3 },
   // |x| Modulus — 30% melee reflect within 90px (Task B branch).
-  { id: 'modulus',    class: 'standard', weight: 0.6, hpMult: 2,   hpFlat: 5,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, reflectChance: 0.3, reflectRadius: 90 },
+  { id: 'modulus',    class: 'standard', weight: 0.16, hpMult: 2,   hpFlat: 5,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 28, dmgMult: 0.3, reflectChance: 0.3, reflectRadius: 90 },
   // 3×3 Matrix — one entity, 9 shared-HP hitboxes; 3+ cells in 0.8s → ×3 (Task B).
-  { id: 'matrix',     class: 'standard', weight: 0.6, hpMult: 2.5, hpFlat: 8,  speedMin: 0.4,  speedScale: 0.013,  speedCap: 0.8,  sizeBase: 36, sizeScale: 0.5,  sizeCap: 45, dmgMult: 0.3, matrixCells: 9, determinantWindow: 0.8 },
+  { id: 'matrix',     class: 'standard', weight: 0.14, hpMult: 2.5, hpFlat: 8,  speedMin: 0.4,  speedScale: 0.013,  speedCap: 0.8,  sizeBase: 36, sizeScale: 0.5,  sizeCap: 45, dmgMult: 0.3, matrixCells: 9, determinantWindow: 0.8 },
   // 0 Zero — HP 1, inert; killing it curses your next 3 attacks −50% (Task B).
-  { id: 'zero',       class: 'fodder',   weight: 0.6, hpMult: 0.1, hpFlat: 1,  speedMin: 0,    speedScale: 0,       speedCap: 0,    sizeBase: 18, sizeScale: 0.2,  sizeCap: 18, dmgMult: 0.1, curseCount: 3, curseMult: 0.5 },
+  { id: 'zero',       class: 'fodder',   weight: 0.12, hpMult: 0.1, hpFlat: 1,  speedMin: 0,    speedScale: 0,       speedCap: 0,    sizeBase: 18, sizeScale: 0.2,  sizeCap: 18, dmgMult: 0.1, curseCount: 3, curseMult: 0.5 },
   // ε Epsilon — contact pierces phaseIntangible (first deliberate phasing
   // exception, Task C branch).
-  { id: 'epsilon',    class: 'standard', weight: 0.6, hpMult: 1.2, hpFlat: 3,  speedMin: 0.78, speedScale: 0.026,  speedCap: 1.56, sizeBase: 20, sizeScale: 0.3,  sizeCap: 22, dmgMult: 0.3, piercePhase: true },
+  { id: 'epsilon',    class: 'standard', weight: 0.18, hpMult: 1.2, hpFlat: 3,  speedMin: 0.78, speedScale: 0.026,  speedCap: 1.56, sizeBase: 20, sizeScale: 0.3,  sizeCap: 22, dmgMult: 0.3, piercePhase: true },
   // î Vector — orbits the player at 140px, fires tangential shots (Task C).
-  { id: 'vector',     class: 'standard', weight: 0.6, hpMult: 1.6, hpFlat: 4,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 22, sizeScale: 0.35, sizeCap: 24, dmgMult: 0.3, orbitRadius: 140, shootInterval: 1.6, shootIntervalRand: 0.8 },
+  { id: 'vector',     class: 'standard', weight: 0.18, hpMult: 1.6, hpFlat: 4,  speedMin: 0.5,  speedScale: 0.016,  speedCap: 1.0,  sizeBase: 22, sizeScale: 0.35, sizeCap: 24, dmgMult: 0.3, orbitRadius: 140, shootInterval: 1.6, shootIntervalRand: 0.8 },
   // f(x) Plotter — sine-path movement + mobile hazard trail (Task C).
-  { id: 'plotter',    class: 'standard', weight: 0.6, hpMult: 1.8, hpFlat: 5,  speedMin: 0.45, speedScale: 0.015,  speedCap: 0.9,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 26, dmgMult: 0.3, plotAmplitude: 90, plotFrequency: 1.4, plotTrailLife: 2.5 },
+  { id: 'plotter',    class: 'standard', weight: 0.14, hpMult: 1.8, hpFlat: 5,  speedMin: 0.45, speedScale: 0.015,  speedCap: 0.9,  sizeBase: 24, sizeScale: 0.4,  sizeCap: 26, dmgMult: 0.3, plotAmplitude: 90, plotFrequency: 1.4, plotTrailLife: 2.5 },
   // Tangent — homes on Half's clone (escort pressure); falls back to the
   // player when no clone is alive (Task C).
-  { id: 'tangent',    class: 'standard', weight: 0.6, hpMult: 1.6, hpFlat: 4,  speedMin: 0.78, speedScale: 0.026,  speedCap: 1.56, sizeBase: 22, sizeScale: 0.35, sizeCap: 24, dmgMult: 0.3 }
+  { id: 'tangent',    class: 'standard', weight: 0.12, hpMult: 1.6, hpFlat: 4,  speedMin: 0.78, speedScale: 0.026,  speedCap: 1.56, sizeBase: 22, sizeScale: 0.35, sizeCap: 24, dmgMult: 0.3 }
 ];
 
 const ANOMALY_MODIFIERS = ['recursive', 'irrational', 'complex', 'primeTouched'];
@@ -1762,7 +1784,7 @@ class SlashTrail {
     this.angle = angle;
     this.radius = radius;
     this.arc = arc;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.life = duration || 0.35;
     this.maxLife = this.life;
     this.alive = true;
@@ -1819,7 +1841,7 @@ class HitSpark {
   // Damage-scaled impact burst: bigger, brighter, faster with more damage.
   constructor(x, y, dmg, color, scale) {
     this.x = x; this.y = y;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.scale = scale || 1;
     this.life = 0.25; this.maxLife = 0.25; this.alive = true;
     const size = (5 + Math.min(dmg, 60) * 0.12) * this.scale;
@@ -1863,7 +1885,7 @@ class HitSpark {
 class LaserTracer {
   constructor(x1, y1, x2, y2, color, width) {
     this.x1 = x1; this.y1 = y1; this.x2 = x2; this.y2 = y2;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.width = width || 4;
     this.life = 0.15; this.maxLife = 0.15; this.alive = true;
   }
@@ -2014,7 +2036,7 @@ class MathSymbol {
 class ExpandingRing {
   constructor(x, y, color) {
     this.x = x; this.y = y;
-    this.color = color || '#00e5ff';
+    this.color = color || '#d4a017';
     this.life = 0.3; this.maxLife = 0.3;
     this.alive = true;
     this.maxRadius = 0;
@@ -2065,7 +2087,7 @@ class BurstRing {
     const r = this.radius * (0.15 + 0.85 * t);
     g.save();
     g.globalAlpha = alpha * 0.45;
-    g.strokeStyle = '#00e5ff';
+    g.strokeStyle = '#d4a017';
     g.lineWidth = 3;
     g.beginPath();
     g.arc(this.x, this.y, r, 0, Math.PI * 2);
@@ -2119,10 +2141,10 @@ class DivideGlyph {
       if (dist(this, e) < (e.size || 10) * 0.5 + 6) {
         e.divisorTimer = 4;
         if (state.floatingTexts) {
-          state.floatingTexts.push(new FloatingText(e.x, e.y - 16, '÷', '#00e5ff', 0.5, null, 15));
+          state.floatingTexts.push(new FloatingText(e.x, e.y - 16, '÷', '#d4a017', 0.5, null, 15));
         }
         for (let i = 0; i < 6; i++) {
-          state.particles.push(new Particle(this.x, this.y, rand(-4, 4), rand(-4, 4), rand(2, 5), i % 2 === 0 ? '#00e5ff' : '#222', rand(0.2, 0.4)));
+          state.particles.push(new Particle(this.x, this.y, rand(-4, 4), rand(-4, 4), rand(2, 5), i % 2 === 0 ? '#d4a017' : '#222', rand(0.2, 0.4)));
         }
         this.alive = false;
         return;
@@ -2139,7 +2161,7 @@ class DivideGlyph {
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = '#222';
     g.fillText('÷', 0, 0);
-    g.strokeStyle = '#00e5ff';
+    g.strokeStyle = '#d4a017';
     g.lineWidth = 1.5;
     g.beginPath();
     g.arc(0, 0, 15, 0, Math.PI * 2);
@@ -2700,10 +2722,10 @@ class OperatorMissile {
       const a = dir + (i - 3.5) * 0.35;
       state.particles.push(new Particle(
         this.x, this.y, Math.cos(a) * 5, Math.sin(a) * 5, 3,
-        i % 2 === 0 ? '#00e5ff' : '#222', 0.3
+        i % 2 === 0 ? '#d4a017' : '#222', 0.3
       ));
     }
-    state.particles.push(new ExpandingRing(this.x, this.y, '#00e5ff'));
+    state.particles.push(new ExpandingRing(this.x, this.y, '#d4a017'));
     if (this.split) {
       // 3 fragments at fixed ±0.5 rad offsets around the flight direction.
       for (let i = 0; i < 3; i++) {
@@ -2723,7 +2745,7 @@ class OperatorMissile {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#222';
     ctx.fillText(this.symbol, 0, 0);
-    ctx.strokeStyle = '#00e5ff';
+    ctx.strokeStyle = '#d4a017';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, 12, 0, Math.PI * 2);
@@ -2770,7 +2792,7 @@ class OperatorFragment {
     const alpha = clamp(this.life / this.maxLife, 0, 1);
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#00e5ff';
+    ctx.fillStyle = '#d4a017';
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
     ctx.fill();
@@ -3006,7 +3028,7 @@ class OperatorHomingBolt {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#222';
     ctx.fillText('=', 0, 0);
-    ctx.strokeStyle = '#00e5ff';
+    ctx.strokeStyle = '#d4a017';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, 11, 0, Math.PI * 2);
@@ -3050,7 +3072,7 @@ function updatePillars(dt) {
           ));
         }
         if (state.player && Math.hypot(state.player.x - z.x, state.player.y - z.y) < z.radius) {
-          state.player.takeDamage(8 + state.wave * 0.5);
+          state.player.takeDamage(8 + state.wave * 0.5, 'pillar');
         }
       }
     } else {
@@ -3124,7 +3146,7 @@ function updateBinaryGrid(dt) {
     const row = clamp(Math.floor(state.player.y / CELL_H), 0, GRID_ROWS - 1);
     const idx = row * GRID_COLS + col;
     if (idx < state.gridState.length && state.gridState[idx]) {
-      state.player.takeDamage(2 * dt);
+      state.player.takeDamage(2 * dt, 'binaryGrid');
       for (let i = 0; i < 1; i++) {
         state.particles.push(new Particle(
           state.player.x + rand(-6, 6), state.player.y + rand(-6, 6),
@@ -3204,7 +3226,7 @@ function updateGravityWells(dt) {
         state.player.x += ((w.x - state.player.x) / d) * pull;
         state.player.y += ((w.y - state.player.y) / d) * pull;
         if (d < 20) {
-          state.player.takeDamage(4 * dt);
+          state.player.takeDamage(4 * dt, 'shardField');
         }
       }
     }
@@ -3283,7 +3305,7 @@ function updateArenaContraction(dt) {
     const px = clamped(state.player.x, margin, W - margin);
     const py = clamped(state.player.y, margin, H - margin);
     if (px !== state.player.x || py !== state.player.y) {
-      state.player.takeDamage(5 * dt);
+      state.player.takeDamage(5 * dt, 'arena');
       state.player.x = px;
       state.player.y = py;
     }
@@ -3703,9 +3725,11 @@ function factorize(n) {
 // Explosives only arm their fuse once the player is this close (or attacks them).
 const EXPLOSIVE_AGGRO = 360;
 
-// W8 modulus |x| (Task B): melee-range hits (≤ 90px — the sword's reach at
-// the player's feet) roll a 30% chance to reflect 30% of the hit back at the
-// player. rng()-gated (seeded, deterministic — never Math.random).
+// W8 modulus |x| (Task B): sword-family hits roll a 30% chance to reflect
+// 30% of the hit back at the player. Source-gated on 'melee' since 2026-08-07
+// (pistol shots no longer reflect — see the damage-time gate below). The
+// ≤90px range check remains as a secondary guard. rng()-gated (seeded,
+// deterministic — never Math.random).
 const MODULUS_REFLECT_RANGE = 90;
 const MODULUS_REFLECT_CHANCE = 0.3;
 const MODULUS_REFLECT_AMOUNT = 0.3;
@@ -4074,8 +4098,15 @@ class Enemy {
     // rng() < 0.3 per melee hit; the roll happens at damage time on this
     // enemy (no per-enemy state to reset).
     if (this.type === 'modulus') {
+      // 2026-08-07 (game-improvement): reflect is now SOURCE-gated — only
+      // sword-family hits (source === 'melee') can reflect. The old
+      // proximity approximation let point-blank pistol shots reflect ~30%
+      // of a ×4 charge back at the player (a one-shot at wave 18+). The
+      // distance check is kept as a secondary guard for non-player melee
+      // (e.g. a reflected bullet counting as melee would still need range).
       const attacker = playerRef;
       if (attacker && typeof attacker.x === 'number' && typeof attacker.y === 'number'
+          && source === 'melee'
           && Math.hypot(this.x - attacker.x, this.y - attacker.y) <= MODULUS_REFLECT_RANGE
           && !NON_PLAYER_ATTACK_SOURCES.has(source)
           && rng() < MODULUS_REFLECT_CHANCE) {
@@ -4592,7 +4623,7 @@ class Enemy {
     const range = 160;
     const player = state.player;
     if (player && Math.hypot(player.x - this.x, player.y - this.y) < range + player.size * 0.5) {
-      player.takeDamage(this.damage * 2);
+      player.takeDamage(this.damage * 2, this.type);
     }
     state.screenShake = Math.min(state.screenShake + 4, 8);
     state.flashAlpha = Math.max(state.flashAlpha || 0, 0.2);
@@ -4941,7 +4972,7 @@ class Enemy {
           const dRing = Math.hypot(player.x - this.x, player.y - this.y);
           if (dRing <= ring.r && dRing > prevR - 1) {
             ring.hitPlayer = true;
-            player.takeDamage(this.damage * 0.5);
+            player.takeDamage(this.damage * 0.5, this.type);
           }
         }
       }
@@ -5149,7 +5180,7 @@ class Enemy {
           const surgeD = this.size * 3;
           const sd = Math.hypot(player.x - this.x, player.y - this.y);
           if (sd < surgeD && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-            player.takeDamage(this.damage * 0.6);
+            player.takeDamage(this.damage * 0.6, this.type);
             const pushAngle = Math.atan2(player.y - this.y, player.x - this.x);
             player.x += Math.cos(pushAngle) * 30;
             player.y += Math.sin(pushAngle) * 30;
@@ -5180,7 +5211,7 @@ class Enemy {
       if (d < reach) {
         if (this.meleeCooldown <= 0) {
           this.meleeTimer = 0.18;
-          player.takeDamage(this.damage * 0.4);
+          player.takeDamage(this.damage * 0.4, this.type);
           this.meleeCooldown = 0.8;
           const pushA = Math.atan2(dy, dx);
           this.x -= Math.cos(pushA) * 6;
@@ -5269,7 +5300,7 @@ class Enemy {
           !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
         for (const cell of this.plotTrail) {
           if (Math.hypot(player.x - cell.x, player.y - cell.y) < this.plotTrailRadius + player.size * 0.5) {
-            player.takeDamage(this.damage * 0.2);
+            player.takeDamage(this.damage * 0.2, this.type);
             this.contactCd = 0.5;
             break;
           }
@@ -5335,7 +5366,7 @@ class Enemy {
       if (phaseGate || this.type === 'epsilon') {
         // Radix (√) contact deals 0.25× (per-hit shaping already weakens
         // incoming damage; its own touch is also dampened).
-        player.takeDamage(this.damage * (this.type === 'radix' ? 0.25 : 0.3));
+        player.takeDamage(this.damage * (this.type === 'radix' ? 0.25 : 0.3), this.type);
         if (this.type === 'negative') {
           player.ledgerDeficit = 3.0;
         }
@@ -5432,9 +5463,16 @@ class Enemy {
     }
 
     if (this.type === 'elite') {
-      const eliteGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
-      eliteGrad.addColorStop(0, 'rgba(180, 150, 50, 0.12)');
-      eliteGrad.addColorStop(1, 'rgba(180, 150, 50, 0)');
+      // 2026-08-07 (game-improvement): cached gradient — the old code
+      // allocated a radial gradient per elite per frame (dozens/frame in
+      // elite waves). Rebuilt only when size changes.
+      if (!this._eliteGrad || this._eliteGradSize !== this.size) {
+        this._eliteGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
+        this._eliteGrad.addColorStop(0, 'rgba(180, 150, 50, 0.12)');
+        this._eliteGrad.addColorStop(1, 'rgba(180, 150, 50, 0)');
+        this._eliteGradSize = this.size;
+      }
+      const eliteGrad = this._eliteGrad;
       ctx.fillStyle = eliteGrad;
       ctx.beginPath();
       ctx.arc(0, 0, this.size * 1.5, 0, Math.PI * 2);
@@ -6172,7 +6210,7 @@ class EnemyProjectile {
 
     if (player && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible) &&
         dist(this, player) < this.size + player.size * 0.5) {
-      player.takeDamage(this.value * 5.0 * getDamageMult());
+      player.takeDamage(this.value * 5.0 * getDamageMult(), 'bolt');
       for (let i = 0; i < 6; i++) {
         state.particles.push(new Particle(this.x, this.y, rand(-3, 3), rand(-3, 3), rand(2, 4), '#666', rand(0.2, 0.4)));
       }
@@ -6501,7 +6539,7 @@ class Boss {
       if (this.remainderDigit % 2 === 1) {
         state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, `≠ ${this.remainderDigit}`, '#d44', 0.4, null, 14));
         const reflect = dmg * (this.phase === 2 ? REM_REFLECT_P2 : REM_REFLECT);
-        if (playerRef && reflect > 0) playerRef.takeDamage(reflect);
+        if (playerRef && reflect > 0) playerRef.takeDamage(reflect, 'boss');
         return true;
       }
       state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 30, `= ${this.remainderDigit}`, '#444', 0.5, null, 16));
@@ -6853,7 +6891,7 @@ class Boss {
       this.hazards = this.hazards.filter(h => {
         h.life -= dt;
         if (h.life > 0 && player && Math.hypot(player.x - h.x, player.y - h.y) < h.radius) {
-          player.takeDamage(this.damage * 0.3 * dt);
+          player.takeDamage(this.damage * 0.3 * dt, 'boss');
         }
         return h.life > 0;
       });
@@ -6960,14 +6998,14 @@ class Boss {
           // |x| MIRROR contact: 0.5× damage + re-anchor — the boss snaps to
           // its mirrored position (no additional damage; the mirror geometry
           // simply resets, so contact cannot pin the player against a wall).
-          player.takeDamage(this.damage * 0.5);
+          player.takeDamage(this.damage * 0.5, 'boss');
           const mp = this.mirrorOf(player);
           this.x = mp.x;
           this.y = mp.y;
           this.anchorFlash = 0.3;
         } else {
           const powerMult = bossWave === 65 ? (Number.isFinite(this.powerMultiplier) ? this.powerMultiplier : 1) : 1;
-          player.takeDamage(this.damage * powerMult * (this.charging ? 2 : 0.5) * (this.phase === 2 ? 1.25 : 1));
+          player.takeDamage(this.damage * powerMult * (this.charging ? 2 : 0.5) * (this.phase === 2 ? 1.25 : 1), 'boss');
           if (bossWave === 65) {
             this.powerMultiplier = Math.min(POWER_DAMAGE_CAP, this.powerMultiplier * 1.25);
             this.powerExponent = Math.min(4, this.powerExponent + 1);
@@ -7027,7 +7065,7 @@ class Boss {
     const a = Math.atan2(player.y - H / 2, player.x - W / 2);
     const sector = Math.floor(((a + Math.PI) / (Math.PI * 2)) * NULLSET_SECTOR_COUNT) % NULLSET_SECTOR_COUNT;
     if (this.nullsetSectors.includes(sector) && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-      player.takeDamage(this.damage * 0.18 * dt);
+      player.takeDamage(this.damage * 0.18 * dt, 'boss');
     }
     const d = Math.hypot(player.x - this.x, player.y - this.y);
     if (d > 0) { this.x += (player.x - this.x) / d * this.speed * dt * 60; this.y += (player.y - this.y) / d * this.speed * dt * 60; }
@@ -7065,7 +7103,7 @@ class Boss {
       }
     }
     if (player && playerHit && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-      player.takeDamage(this.damage * 0.5);
+      player.takeDamage(this.damage * 0.5, 'boss');
     }
     state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, '∫!', '#333', 0.8, null, 20));
     this.accumZones = [];
@@ -7085,7 +7123,7 @@ class Boss {
         const dRing = Math.hypot(player.x - ring.x, player.y - ring.y);
         if (dRing <= ring.r && dRing > prevR - 1) {
           ring.hitPlayer = true;
-          player.takeDamage(this.damage * PI_RING_DMG);
+          player.takeDamage(this.damage * PI_RING_DMG, 'boss');
         }
       }
     }
@@ -7317,14 +7355,23 @@ class Boss {
       }
       ctx.setLineDash([]);
     } else if (bossWave === 25) {
-      const glitch = rng() < 0.15 ? rng() * 10 - 5 : 0;
+      // 2026-08-07 (game-improvement): the glitch used the SEEDED rng stream
+      // inside draw(), so rendered frames re-ordered sim randomness (browser
+      // runs diverged from headless/test runs). Now a deterministic per-frame
+      // hash of (x, y, size, frame) drives the glitch — visual-only, and the
+      // sim stream stays untouched.
+      const f = this.glitchFrame = ((this.glitchFrame | 0) + 1) >>> 0;
+      const h1 = (Math.imul(f + Math.floor(this.x * 7 + this.y * 13 + this.size), 2654435761)) >>> 0;
+      const h2 = (Math.imul(h1 ^ 0x9e3779b9, 2246822519)) >>> 0;
+      const glitch = (h1 % 100) < 15 ? ((h2 % 1000) / 100) - 5 : 0;
       ctx.strokeStyle = `rgba(0,0,0,${0.06 + pulse * 0.06})`;
-      ctx.lineWidth = 1.5 + rng() * 2;
+      ctx.lineWidth = 1.5 + ((h2 >>> 8) % 200) / 100;
       ctx.beginPath();
       ctx.arc(glitch, glitch * 0.5, this.size * (0.7 + pulse * 0.3), 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = `rgba(0,0,0,${0.03 + rng() * 0.05})`;
-      ctx.setLineDash([1 + Math.floor(rng() * 5), 1 + Math.floor(rng() * 5)]);
+      const h3 = (Math.imul(h2 ^ 0x85ebca6b, 2246822519)) >>> 0;
+      ctx.strokeStyle = `rgba(0,0,0,${0.03 + ((h3 >>> 4) % 50) / 1000})`;
+      ctx.setLineDash([1 + ((h3 >>> 9) % 5), 1 + ((h3 >>> 14) % 5)]);
       ctx.beginPath();
       ctx.arc(-glitch * 0.5, glitch, this.size * (0.85 + pulse * 0.2), 0, Math.PI * 2);
       ctx.stroke();
@@ -7925,7 +7972,7 @@ class KatanaPlayer {
       const sa = a + (i - 1) * 0.9;
       state.particles.push(new Particle(
         x, y, Math.cos(sa) * 2.5, Math.sin(sa) * 2.5, 2.5,
-        i % 2 === 0 ? '#999' : '#00e5ff', 0.25
+        i % 2 === 0 ? '#999' : '#d4a017', 0.25
       ));
     }
   }
@@ -8439,17 +8486,30 @@ class KatanaPlayer {
     const muzzleX = this.x + Math.cos(angle) * muzzleLen;
     const muzzleY = this.y + Math.sin(angle) * muzzleLen;
 
-    // muzzle flash (cyan) — identical rng draws for every stance
+    // muzzle flash (gold — 2026-08-07 palette sweep; the player's action
+    // language is ledger-gold, cyan is reserved for enemy/foreign effects)
     for (let i = 0; i < 4; i++) {
       const a = angle + rand(-0.3, 0.3);
       state.particles.push(new Particle(
         muzzleX, muzzleY,
         Math.cos(a) * rand(4, 8), Math.sin(a) * rand(4, 8),
-        rand(2, 5), '#00e5ff', rand(0.1, 0.3)
+        rand(2, 5), '#d4a017', rand(0.1, 0.3)
       ));
     }
 
-    playGun();
+    // 2026-08-07: per-stance signature SFX instead of the shared playGun —
+    // each operator stance now reads as its own weapon.
+    if (typeof playStanceAdd === 'function') {
+      const p = op.gunType;
+      if (p === 'beam') playStanceAdd();
+      else if (p === 'missiles' || p === 'missile') playStanceMultiply();
+      else if (p === 'pellets') playStanceSubtract();
+      else if (p === 'blackhole') playStanceRoot();
+      else if (p === 'homing') playStanceEquals();
+      else playGun();
+    } else {
+      playGun();
+    }
     Camera.kick(2, angle + Math.PI); // recoil pushes against the shot direction
 
     // ── OPERATORS dispatch ──────────────────────────────────────────────────
@@ -8478,13 +8538,13 @@ class KatanaPlayer {
       const beamEndY = farthest ? farthest.y : muzzleY + Math.sin(angle) * range;
       // W4 (Task E): beam thickness by tier — 3 (tap) / 6 (×2) / 9 (×4).
       const beamWidth = tier === 1 ? 3 : tier === 2 ? 6 : 9;
-      state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', beamWidth));
+      state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#d4a017', beamWidth));
 
       let landedAny = false;
       let partialApplied = false;
       for (const { enemy } of lineHits) {
         const dmg = op.dmgMult * (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * this._damageMult(enemy) * tier;
-        const landed = enemy.takeDamage(dmg, this, undefined, ignoreShield);
+        const landed = enemy.takeDamage(dmg, this, 'pistol', ignoreShield);
         if (landed !== false) {
           landedAny = true;
           this._healLifesteal(dmg);
@@ -8648,7 +8708,7 @@ class KatanaPlayer {
     state.particles.push(new SlashTrail(
       this.x, this.y, center, this.slashRadius,
       this._stepArcRad(step),
-      step === 3 ? '#ffd700' : '#00e5ff', 0.3,
+      step === 3 ? '#ffd700' : '#d4a017', 0.3,
       { reverse: step === 2 }
     ));
     return true;
@@ -8709,10 +8769,10 @@ class KatanaPlayer {
         // finisher — wide, but NOT the full circle).
         if (sweep >= Math.PI * 2 || diff <= sweep / 2) {
           const dmg = baseDmg * this._damageMult(enemy) * (piWheel ? KatanaPlayer.PI_SWORD_MULT : 1);
-          const landed = enemy.takeDamage(dmg, this);
+          const landed = enemy.takeDamage(dmg, this, 'melee');
           if (landed !== false) {
             hit = true;
-            state.particles.push(new HitSpark(enemy.x, enemy.y, dmg, step === 3 ? '#ffd700' : '#00e5ff', step === 3 ? 1.6 : 1));
+            state.particles.push(new HitSpark(enemy.x, enemy.y, dmg, step === 3 ? '#ffd700' : '#d4a017', step === 3 ? 1.6 : 1));
             this._queueBurn(enemy, dmg);
             // ℤ mod-3 counter + φ lifesteal (primary hit only; the ∂ partial
             // second hit below never re-arms the counter or double-heals).
@@ -8814,7 +8874,7 @@ class KatanaPlayer {
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
       if (diff <= band) {
         this.piWheelLastHit.set(enemy, state.gameTime);
-        enemy.takeDamage(dmg, this);
+        enemy.takeDamage(dmg, this, 'melee');
       }
     }
   }
@@ -8837,7 +8897,7 @@ class KatanaPlayer {
     ctx.font = `bold ${13 * ts}px "Times New Roman", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#7fdbff';
+    ctx.fillStyle = '#d4a017';
     ctx.fillText('\u03c0', radius + 10, 0);
     ctx.restore();
   }
@@ -9104,7 +9164,7 @@ class KatanaPlayer {
       state.particles.push(new Particle(
         this.x + rand(-10, 10), this.y + rand(-10, 10),
         Math.cos(a) * spd, Math.sin(a) * spd,
-        rand(3, 8), '#00e5ff', rand(0.3, 0.6)
+        rand(3, 8), '#d4a017', rand(0.3, 0.6)
       ));
     }
   }
@@ -9201,8 +9261,13 @@ class KatanaPlayer {
   }
 
   // ── Damage ────────────────────────────────────────────────────────────────
-  takeDamage(dmg) {
+  takeDamage(dmg, source) {
     if (this.invincible > 0 || this.dashTimer > 0) return;
+    // 2026-08-07 (game-improvement): record what killed the player — the
+    // death epilogue shows "Slain by <source>" (enemy type / projectile /
+    // hazard / boss). Written BEFORE the lethal-branch guards so even
+    // shield-absorbed fatal frames keep a sensible cause.
+    if (source) state.lastHitSource = source;
     if (this.shieldHp > 0) {
       const absorbed = Math.min(this.shieldHp, dmg);
       this.shieldHp -= absorbed;
@@ -9276,8 +9341,8 @@ class KatanaPlayer {
       for (const ghost of this.dashTrail) {
         ctx.save();
         ctx.globalAlpha = ghost.alpha * 0.45;
-        ctx.fillStyle = '#00e5ff';
-        ctx.shadowColor = '#00e5ff';
+        ctx.fillStyle = '#d4a017';
+        ctx.shadowColor = '#d4a017';
         ctx.shadowBlur = 10;
         ctx.font = `bold ${fontSize * (ghost.size || 1)}px "Times New Roman", serif`;
         ctx.textAlign = 'center';
@@ -9495,7 +9560,7 @@ class KatanaPlayer {
       ctx.save();
       ctx.rotate(spin);
       ctx.lineCap = 'round';
-      ctx.shadowColor = isFinisher ? '#ffd700' : '#00e5ff';
+      ctx.shadowColor = isFinisher ? '#ffd700' : '#d4a017';
       ctx.shadowBlur = 15;
       ctx.strokeStyle = isFinisher ? 'rgba(255,240,180,0.95)' : 'rgba(180,240,255,0.9)';
       ctx.lineWidth = 6;
@@ -9678,10 +9743,13 @@ function rollEventType() {
   const gate = rng();
   if (!(gate < 0.25)) return null;
   const eligible = [];
-  const ids = state.wave < 25
-    ? ['fibonacci', 'primeLockdown', 'division']
-    : Object.keys(EVENT_ELIGIBILITY);
-  for (const id of ids) {
+  // 2026-08-07 (game-improvement): the W8 expansion added seven event types
+  // (limit/zeroHour/goldenRatio/mirrorDim/drift/inverseSummer/ledgerW25) with
+  // eligibility waves 8-25, but the picker below wave 25 only ever considered
+  // the three W3 events — so a normal 1-25 run never saw them (endless-only).
+  // Use the full eligibility table for every wave; Object.keys order is the
+  // stable pick order (insertion order == seeded determinism).
+  for (const id of Object.keys(EVENT_ELIGIBILITY)) {
     if (state.wave >= EVENT_ELIGIBILITY[id]) eligible.push(id);
   }
   if (state.gameMode === 'endless' && state.wave >= 14 && state.wave < 25
@@ -10385,7 +10453,13 @@ function showEpilogue(isWin = false) {
   document.getElementById('final-build').textContent = '—';
 
   const epIdx = Math.min(Math.floor(state.wave / 5), 5);
-  document.getElementById('epilogue-text').textContent = EPILOGUE_LINES[epIdx] || '...the counting resumes elsewhere.';
+  let epilogueLine = EPILOGUE_LINES[epIdx] || '...the counting resumes elsewhere.';
+  // 2026-08-07 (game-improvement): death-cause feedback — the ledger records
+  // what ended the count. Win runs keep the pure epilogue line.
+  if (!isWin && state.lastHitSource) {
+    epilogueLine += `\n\nSlain by ${state.lastHitSource}.`;
+  }
+  document.getElementById('epilogue-text').textContent = epilogueLine;
 
   if (state.wave > state.bestWave) {
     state.bestWave = state.wave;
@@ -10420,6 +10494,23 @@ function showEpilogue(isWin = false) {
 
   document.getElementById('game-over').classList.remove('hidden');
 }
+
+// ── Pause menu: RESTART RUN / QUIT TO MENU (2026-08-07) ──
+// Buttons live in index.html (#btn-restart, #btn-quit). main.js owns the
+// Escape/P pause toggle and the RESUME wiring; ui.js cannot import main.js
+// (main.js imports ui.js — that would be circular), and there is no existing
+// restart/quit helper in ui.js to reuse, so both buttons hard-reload the
+// page: location.reload() is the simplest reliable restart / quit-to-menu
+// (the page boots to the title screen and main.js re-inits state/audio on
+// load). game.js loads after the DOM is parsed (script tag at the end of
+// <body>), so module-load wiring is safe; the getElementById guards keep
+// this a no-op in test environments (happy-dom) without the buttons.
+(function wirePauseMenuButtons() {
+  const restartBtn = document.getElementById('btn-restart');
+  const quitBtn = document.getElementById('btn-quit');
+  if (restartBtn) restartBtn.addEventListener('click', () => { location.reload(); });
+  if (quitBtn) quitBtn.addEventListener('click', () => { location.reload(); });
+})();
 
 
 // === js/main.js ===
@@ -10585,12 +10676,12 @@ const ACHIEVEMENTS = [
   { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)',                 check: () => state.selectedChar === 'h' && state.wave >= 10 },
   { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)',            check: () => state.selectedChar === 'i' && state.wave >= 10 },
   { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)',       check: () => state.selectedChar === '-1' && state.wave >= 10 },
-  // W4 (Task E): the Warden's Index — every one of the 27 enemy types killed
-  // at least once (kills persist across runs via nz_bestiary; state.bestiary
+  // W4 (Task E): the Warden's Index — every enemy type killed at least once
+  // (kills persist across runs via nz_bestiary; state.bestiary
   // is loaded in initGame and never reset). The completion fanfare fires in
   // the bestiary kill hook (playBestiaryComplete) — checkAchievements only
   // owns the roster unlock + trophy banner.
-  { id: 'ledgerComplete', name: 'Ledger Complete', desc: 'Fill every entry in the Warden\'s Index (27 types)', check: () => {
+  { id: 'ledgerComplete', name: 'Ledger Complete', desc: 'Fill every entry in the Warden\'s Index (' + ENEMY_TYPES.length + ' types)', check: () => {
     const b = state.bestiary || {};
     const types = Object.keys(b);
     return types.length >= ENEMY_TYPES.length && types.every(id => b[id] && b[id].kills > 0);
@@ -11098,6 +11189,7 @@ function initGame() {
   state.powerups = [];
   state.score = 0;
   state.kills = 0;
+  state.lastHitSource = null;
   state.gameTime = 0;
   state.spawnTimer = 0;
   state.difficulty = 1;
@@ -11208,7 +11300,10 @@ function initGame() {
   for (let i = 0; i < 20; i++) {
     state.mathSymbols.push(new MathSymbol());
   }
-  state.accessibilityMode = document.getElementById('accessibility-toggle').checked;
+  // Guarded for the element missing (headless tests / partial DOM) exactly
+  // like the high-contrast read below.
+  const accEl = document.getElementById('accessibility-toggle');
+  state.accessibilityMode = accEl ? accEl.checked : false;
   // W6 X2 high-contrast (Task D declares the key; Task E wires the toggle):
   // re-read per run exactly like accessibilityMode above. Guarded for the
   // element missing (headless tests run before Task D's index.html lands).
@@ -11567,6 +11662,11 @@ function update(dt, playerDt = dt) {
     }
   }
   state.floatingTexts = state.floatingTexts.filter(f => { f.update(dt); return f.alive; });
+  if (state.floatingTexts.length > PARTICLE_CAP) {
+    // 2026-08-07 (game-improvement): hard cap mirroring PARTICLE_CAP — the
+    // root black-hole stance can push dozens of floating texts per frame.
+    state.floatingTexts = state.floatingTexts.slice(-PARTICLE_CAP);
+  }
 
   state.pickups = state.pickups.filter(p => {
     p.update(dt);
@@ -11701,14 +11801,23 @@ function update(dt, playerDt = dt) {
   for (const s of state.mathSymbols) s.update(dt);
   updateHazards(dt);
 
-  if (rng() < 0.3) {
-    const dust = new Particle(
-      rand(0, W), H + 5,
-      rand(-0.2, 0.2), rand(-1.0, -0.3),
-      rand(1, 3), 'rgba(0,0,0,0.04)', rand(3, 8)
-    );
-    dust.ambient = true; // lowest culling priority (see PARTICLE_CAP)
-    state.particles.push(dust);
+  // Ambient dust (2026-08-07): was rng()<0.3 + 6 rand() draws per frame —
+  // a continuous drain on the SEEDED sim stream that also made a run's
+  // outcome depend on how many frames it rendered (60 vs 120 Hz). Now a
+  // deterministic hash of (gameTime, index) picks the ~30% of frames that
+  // spawn dust and the dust's parameters — visual-only, zero rng consumed.
+  {
+    const dustFrame = Math.floor(state.gameTime * 60);
+    if (((dustFrame * 2654435761) >>> 0) % 100 < 30) {
+      const k = (dustFrame * 40503) >>> 0;
+      const dust = new Particle(
+        (k % 1000) / 1000 * W, H + 5,
+        (((k >>> 7) % 41) / 100) - 0.2, -0.3 - (((k >>> 13) % 70) / 100),
+        1 + ((k >>> 3) % 3), 'rgba(0,0,0,0.04)', 3 + ((k >>> 11) % 6)
+      );
+      dust.ambient = true; // lowest culling priority (see PARTICLE_CAP)
+      state.particles.push(dust);
+    }
   }
 
   if (state.player.dashTimer > 0) {

@@ -276,7 +276,7 @@ export class Boss {
       if (this.remainderDigit % 2 === 1) {
         state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, `≠ ${this.remainderDigit}`, '#d44', 0.4, null, 14));
         const reflect = dmg * (this.phase === 2 ? REM_REFLECT_P2 : REM_REFLECT);
-        if (playerRef && reflect > 0) playerRef.takeDamage(reflect);
+        if (playerRef && reflect > 0) playerRef.takeDamage(reflect, 'boss');
         return true;
       }
       state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 30, `= ${this.remainderDigit}`, '#444', 0.5, null, 16));
@@ -628,7 +628,7 @@ export class Boss {
       this.hazards = this.hazards.filter(h => {
         h.life -= dt;
         if (h.life > 0 && player && Math.hypot(player.x - h.x, player.y - h.y) < h.radius) {
-          player.takeDamage(this.damage * 0.3 * dt);
+          player.takeDamage(this.damage * 0.3 * dt, 'boss');
         }
         return h.life > 0;
       });
@@ -735,14 +735,14 @@ export class Boss {
           // |x| MIRROR contact: 0.5× damage + re-anchor — the boss snaps to
           // its mirrored position (no additional damage; the mirror geometry
           // simply resets, so contact cannot pin the player against a wall).
-          player.takeDamage(this.damage * 0.5);
+          player.takeDamage(this.damage * 0.5, 'boss');
           const mp = this.mirrorOf(player);
           this.x = mp.x;
           this.y = mp.y;
           this.anchorFlash = 0.3;
         } else {
           const powerMult = bossWave === 65 ? (Number.isFinite(this.powerMultiplier) ? this.powerMultiplier : 1) : 1;
-          player.takeDamage(this.damage * powerMult * (this.charging ? 2 : 0.5) * (this.phase === 2 ? 1.25 : 1));
+          player.takeDamage(this.damage * powerMult * (this.charging ? 2 : 0.5) * (this.phase === 2 ? 1.25 : 1), 'boss');
           if (bossWave === 65) {
             this.powerMultiplier = Math.min(POWER_DAMAGE_CAP, this.powerMultiplier * 1.25);
             this.powerExponent = Math.min(4, this.powerExponent + 1);
@@ -802,7 +802,7 @@ export class Boss {
     const a = Math.atan2(player.y - H / 2, player.x - W / 2);
     const sector = Math.floor(((a + Math.PI) / (Math.PI * 2)) * NULLSET_SECTOR_COUNT) % NULLSET_SECTOR_COUNT;
     if (this.nullsetSectors.includes(sector) && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-      player.takeDamage(this.damage * 0.18 * dt);
+      player.takeDamage(this.damage * 0.18 * dt, 'boss');
     }
     const d = Math.hypot(player.x - this.x, player.y - this.y);
     if (d > 0) { this.x += (player.x - this.x) / d * this.speed * dt * 60; this.y += (player.y - this.y) / d * this.speed * dt * 60; }
@@ -840,7 +840,7 @@ export class Boss {
       }
     }
     if (player && playerHit && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible)) {
-      player.takeDamage(this.damage * 0.5);
+      player.takeDamage(this.damage * 0.5, 'boss');
     }
     state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 10, '∫!', '#333', 0.8, null, 20));
     this.accumZones = [];
@@ -860,7 +860,7 @@ export class Boss {
         const dRing = Math.hypot(player.x - ring.x, player.y - ring.y);
         if (dRing <= ring.r && dRing > prevR - 1) {
           ring.hitPlayer = true;
-          player.takeDamage(this.damage * PI_RING_DMG);
+          player.takeDamage(this.damage * PI_RING_DMG, 'boss');
         }
       }
     }
@@ -1092,14 +1092,23 @@ export class Boss {
       }
       ctx.setLineDash([]);
     } else if (bossWave === 25) {
-      const glitch = rng() < 0.15 ? rng() * 10 - 5 : 0;
+      // 2026-08-07 (game-improvement): the glitch used the SEEDED rng stream
+      // inside draw(), so rendered frames re-ordered sim randomness (browser
+      // runs diverged from headless/test runs). Now a deterministic per-frame
+      // hash of (x, y, size, frame) drives the glitch — visual-only, and the
+      // sim stream stays untouched.
+      const f = this.glitchFrame = ((this.glitchFrame | 0) + 1) >>> 0;
+      const h1 = (Math.imul(f + Math.floor(this.x * 7 + this.y * 13 + this.size), 2654435761)) >>> 0;
+      const h2 = (Math.imul(h1 ^ 0x9e3779b9, 2246822519)) >>> 0;
+      const glitch = (h1 % 100) < 15 ? ((h2 % 1000) / 100) - 5 : 0;
       ctx.strokeStyle = `rgba(0,0,0,${0.06 + pulse * 0.06})`;
-      ctx.lineWidth = 1.5 + rng() * 2;
+      ctx.lineWidth = 1.5 + ((h2 >>> 8) % 200) / 100;
       ctx.beginPath();
       ctx.arc(glitch, glitch * 0.5, this.size * (0.7 + pulse * 0.3), 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = `rgba(0,0,0,${0.03 + rng() * 0.05})`;
-      ctx.setLineDash([1 + Math.floor(rng() * 5), 1 + Math.floor(rng() * 5)]);
+      const h3 = (Math.imul(h2 ^ 0x85ebca6b, 2246822519)) >>> 0;
+      ctx.strokeStyle = `rgba(0,0,0,${0.03 + ((h3 >>> 4) % 50) / 1000})`;
+      ctx.setLineDash([1 + ((h3 >>> 9) % 5), 1 + ((h3 >>> 14) % 5)]);
       ctx.beginPath();
       ctx.arc(-glitch * 0.5, glitch, this.size * (0.85 + pulse * 0.2), 0, Math.PI * 2);
       ctx.stroke();

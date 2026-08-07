@@ -864,18 +864,22 @@ describe('W3 event waves (Task E integration)', () => {
     inverseSummer: 'INVERSE SUMMER', ledgerW25: 'THE LEDGER'
   };
 
-  it('seeded run rolls all 3 event waves: banners, scoreMult, lockdown suppression, determinism', () => {
-    // Seed 256 rolls every event type (w10 fibonacci, w14 division, w17
-    // primeLockdown) — verified against the seeded rng stream below.
+  it('seeded run rolls varied event waves: banners, scoreMult, lockdown suppression, determinism', () => {
+    // Seed 256 rolls several event types across the run (full eligibility
+    // table since 2026-08-07) — verified against the seeded rng stream.
     const { trace } = playThrough(256, { maxWave: 50, extraFrames: 120 });
 
     expect(trace.errors).toEqual([]);
     expect(trace.nanIssues).toEqual([]);
 
     const events = trace.events.filter(e => e.event);
-    expect(events.some(e => e.event === 'fibonacci')).toBe(true);
-    expect(events.some(e => e.event === 'primeLockdown')).toBe(true);
-    expect(events.some(e => e.event === 'division')).toBe(true);
+    // 2026-08-07 (game-improvement): the picker now uses the FULL
+    // EVENT_ELIGIBILITY table in normal waves (all 10 types), so a seeded
+    // run rolls a varied mix instead of only the 3 W3 types. Assert variety
+    // + the contract for every rolled event instead of pinning the old
+    // restricted pool.
+    expect(events.length).toBeGreaterThan(0);
+    expect(new Set(events.map(e => e.event)).size).toBeGreaterThanOrEqual(3);
 
     // Every event wave shows its banner text and the division wave runs
     // scoreMult 1.5 (the other events keep 1).

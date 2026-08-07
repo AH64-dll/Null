@@ -283,21 +283,33 @@ describe('Task B: event waves (fibonacci / primeLockdown / division)', () => {
     expect(calls).toBe(1);
   });
 
-  it('eligibility: fibonacci w8+, primeLockdown w12+, division w14+', async () => {
-    const { startWave } = await import('../wave.js');
+  it('eligibility: full EVENT_ELIGIBILITY table applies from wave 8 (2026-08-07)', async () => {
+    const { startWave, EVENT_ELIGIBILITY } = await import('../wave.js');
+    // The W8 expansion's event types must be reachable in a normal run —
+    // previously the picker restricted waves <25 to fibonacci/primeLockdown/
+    // division, so limit/zeroHour/goldenRatio/mirrorDim/drift/inverseSummer
+    // never appeared in the campaign (endless-only).
+    const eligibleAt = (wave) =>
+      Object.keys(EVENT_ELIGIBILITY).filter(id => wave >= EVENT_ELIGIBILITY[id]);
+    expect(eligibleAt(8)).toEqual(['fibonacci', 'limit', 'zeroHour', 'goldenRatio']);
+    expect(eligibleAt(12)).toEqual(['fibonacci', 'primeLockdown', 'limit', 'zeroHour', 'goldenRatio', 'mirrorDim', 'drift']);
+    expect(eligibleAt(14)).toEqual(['fibonacci', 'primeLockdown', 'division', 'limit', 'zeroHour', 'goldenRatio', 'mirrorDim', 'drift', 'inverseSummer']);
+    expect(eligibleAt(25)).toEqual(Object.keys(EVENT_ELIGIBILITY));
+
+    // Picker honors the table: with the gate passing, the LAST eligible id is
+    // reachable at each wave (pick = 0.99 lands on the last entry).
     const rollAt = (wave, pick) => {
       let calls = 0;
-      window.rng = () => (calls++ === 0 ? 0.1 : pick); // gate passes; pick lands on the LAST eligible
+      window.rng = () => (calls++ === 0 ? 0.1 : pick);
       state.wave = wave - 1;
       state.eventType = null;
       startWave();
       return state.eventType;
     };
-    expect(rollAt(8, 0.9)).toBe('fibonacci');
-    expect(rollAt(11, 0.9)).toBe('fibonacci');
-    expect(rollAt(12, 0.9)).toBe('primeLockdown');
-    expect(rollAt(13, 0.9)).toBe('primeLockdown');
-    expect(rollAt(14, 0.9)).toBe('division');
+    expect(rollAt(8, 0.99)).toBe('goldenRatio');       // last of 4 at w8
+    expect(rollAt(12, 0.99)).toBe('drift');            // last of 7 at w12
+    expect(rollAt(14, 0.99)).toBe('inverseSummer');    // last of 9 at w14
+    expect(rollAt(25, 0.99)).toBe('ledgerW25');        // all 10 at w25
   });
 
   it('event roll is deterministic: same seed → identical eventType over 30 waves', async () => {

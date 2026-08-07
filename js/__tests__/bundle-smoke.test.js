@@ -51,8 +51,19 @@ describe('bundle smoke: full matrix (chars x waves x events x music)', () => {
       globalThis.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
 
       const bundle = readFileSync(process.cwd() + '/js/game.js', 'utf8');
-      eval(bundle + '\n;window.__dbg = { initGame, startWave, endWave, startMusic, state, CHARACTERS };');
+      // 2026-08-07 (game-improvement): evaluate through window.eval, not the
+      // module-scope eval — the bundle is a classic script in the browser,
+      // where top-level function declarations attach to window. Module-scope
+      // eval kept them off window, so the W6FX=window fallback (the
+      // 2026-08-06 'w6fx is not defined' crash fix) was never exercised.
+      window.eval(bundle + '\n;window.__dbg = { initGame, startWave, endWave, startMusic, state, CHARACTERS };');
       const { initGame, startWave, endWave, startMusic, state, CHARACTERS } = window.__dbg;
+      // Regression assertion for the w6fx class of bug: the classic-script
+      // window resolution must expose the W6 primitives.
+      expect(typeof window.CommitFlash).toBe('function');
+      expect(typeof window.RunningSum).toBe('function');
+      expect(typeof window.WhiteoutWipe).toBe('function');
+      expect(typeof window.PrimeFactorBurst).toBe('function');
 
       const events = ['fibonacci', 'limit', 'zeroHour', 'goldenRatio', null];
       const chars = Object.keys(CHARACTERS);

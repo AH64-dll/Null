@@ -308,6 +308,26 @@ export function playSpecial() {
 }
 
 // W2 "÷" Divide & Conquer throw: short descending blip.
+
+// ── 2026-08-07 (game-improvement): per-stance signature SFX ──────────────
+// Each operator stance now has its own fire tone instead of the shared
+// playGun, so the six stances READ as six different weapons.
+
+// ADD (+) — beam: crisp single report, bright fundamental.
+export function playStanceAdd() { playTone(880, 0.05, 'square', 0.045); playTone(1320, 0.03, 'sine', 0.03); }
+
+// MULTIPLY (×) — 5-missile volley: quick rising chirp (volley feel).
+export function playStanceMultiply() { playTone(700, 0.04, 'sawtooth', 0.035); playTone(1050, 0.06, 'sine', 0.03); }
+
+// SUBTRACT (−) — lifedrain pellets: hollow, slightly descending.
+export function playStanceSubtract() { playTone(520, 0.07, 'triangle', 0.04); playTone(390, 0.09, 'sine', 0.03); }
+
+// ROOT (√) — black hole: deep low thump + long dark swell.
+export function playStanceRoot() { playTone(140, 0.22, 'sine', 0.06); playTone(70, 0.35, 'triangle', 0.04); }
+
+// EQUALS (=) — parry bolt: bright ring, slightly delayed shimmer.
+export function playStanceEquals() { playTone(980, 0.06, 'square', 0.04); setTimeout(() => playTone(1470, 0.08, 'sine', 0.025), 60); }
+
 export function playDivide() {
   playSweep(600, 240, 0.1, 'sine', 0.05);
 }

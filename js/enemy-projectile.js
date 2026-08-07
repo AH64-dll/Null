@@ -139,7 +139,7 @@ export class EnemyProjectile {
 
     if (player && !(player.charCfg && player.charCfg.phasing && player.phaseIntangible) &&
         dist(this, player) < this.size + player.size * 0.5) {
-      player.takeDamage(this.value * 5.0 * getDamageMult());
+      player.takeDamage(this.value * 5.0 * getDamageMult(), 'bolt');
       for (let i = 0; i < 6; i++) {
         state.particles.push(new Particle(this.x, this.y, rand(-3, 3), rand(-3, 3), rand(2, 4), '#666', rand(0.2, 0.4)));
       }

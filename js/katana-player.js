@@ -5,7 +5,7 @@
 import { ctx, W, H } from './canvas.js';
 import { rand, clamp, lerp, rng, effectiveValue } from './utils.js';
 import { Particle, SlashTrail, HitSpark, LaserTracer, ExpandingRing, FloatingText, BurstRing, DivideGlyph, ReelTether } from './effects.js';
-import { playDash, playGun, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide, playBlink, playSelect, playBlock } from './audio.js';
+import { playDash, playGun, playStanceAdd, playStanceMultiply, playStanceSubtract, playStanceRoot, playStanceEquals, playPerfectDodge, playCounterStinger, playHit, playKill, playSlash, playHitConfirm, playSpecial, playDivide, playBlink, playSelect, playBlock } from './audio.js';
 import { Camera } from './camera.js';
 import { state } from './state.js';
 import { hooks } from './hooks.js';
@@ -352,7 +352,7 @@ export class KatanaPlayer {
       const sa = a + (i - 1) * 0.9;
       state.particles.push(new Particle(
         x, y, Math.cos(sa) * 2.5, Math.sin(sa) * 2.5, 2.5,
-        i % 2 === 0 ? '#999' : '#00e5ff', 0.25
+        i % 2 === 0 ? '#999' : '#d4a017', 0.25
       ));
     }
   }
@@ -866,17 +866,30 @@ export class KatanaPlayer {
     const muzzleX = this.x + Math.cos(angle) * muzzleLen;
     const muzzleY = this.y + Math.sin(angle) * muzzleLen;
 
-    // muzzle flash (cyan) — identical rng draws for every stance
+    // muzzle flash (gold — 2026-08-07 palette sweep; the player's action
+    // language is ledger-gold, cyan is reserved for enemy/foreign effects)
     for (let i = 0; i < 4; i++) {
       const a = angle + rand(-0.3, 0.3);
       state.particles.push(new Particle(
         muzzleX, muzzleY,
         Math.cos(a) * rand(4, 8), Math.sin(a) * rand(4, 8),
-        rand(2, 5), '#00e5ff', rand(0.1, 0.3)
+        rand(2, 5), '#d4a017', rand(0.1, 0.3)
       ));
     }
 
-    playGun();
+    // 2026-08-07: per-stance signature SFX instead of the shared playGun —
+    // each operator stance now reads as its own weapon.
+    if (typeof playStanceAdd === 'function') {
+      const p = op.gunType;
+      if (p === 'beam') playStanceAdd();
+      else if (p === 'missiles' || p === 'missile') playStanceMultiply();
+      else if (p === 'pellets') playStanceSubtract();
+      else if (p === 'blackhole') playStanceRoot();
+      else if (p === 'homing') playStanceEquals();
+      else playGun();
+    } else {
+      playGun();
+    }
     Camera.kick(2, angle + Math.PI); // recoil pushes against the shot direction
 
     // ── OPERATORS dispatch ──────────────────────────────────────────────────
@@ -905,13 +918,13 @@ export class KatanaPlayer {
       const beamEndY = farthest ? farthest.y : muzzleY + Math.sin(angle) * range;
       // W4 (Task E): beam thickness by tier — 3 (tap) / 6 (×2) / 9 (×4).
       const beamWidth = tier === 1 ? 3 : tier === 2 ? 6 : 9;
-      state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#00e5ff', beamWidth));
+      state.particles.push(new LaserTracer(muzzleX, muzzleY, beamEndX, beamEndY, '#d4a017', beamWidth));
 
       let landedAny = false;
       let partialApplied = false;
       for (const { enemy } of lineHits) {
         const dmg = op.dmgMult * (KatanaPlayer.PISTOL_DMG + effectiveValue(this.value) * 0.3) * this._damageMult(enemy) * tier;
-        const landed = enemy.takeDamage(dmg, this, undefined, ignoreShield);
+        const landed = enemy.takeDamage(dmg, this, 'pistol', ignoreShield);
         if (landed !== false) {
           landedAny = true;
           this._healLifesteal(dmg);
@@ -1075,7 +1088,7 @@ export class KatanaPlayer {
     state.particles.push(new SlashTrail(
       this.x, this.y, center, this.slashRadius,
       this._stepArcRad(step),
-      step === 3 ? '#ffd700' : '#00e5ff', 0.3,
+      step === 3 ? '#ffd700' : '#d4a017', 0.3,
       { reverse: step === 2 }
     ));
     return true;
@@ -1136,10 +1149,10 @@ export class KatanaPlayer {
         // finisher — wide, but NOT the full circle).
         if (sweep >= Math.PI * 2 || diff <= sweep / 2) {
           const dmg = baseDmg * this._damageMult(enemy) * (piWheel ? KatanaPlayer.PI_SWORD_MULT : 1);
-          const landed = enemy.takeDamage(dmg, this);
+          const landed = enemy.takeDamage(dmg, this, 'melee');
           if (landed !== false) {
             hit = true;
-            state.particles.push(new HitSpark(enemy.x, enemy.y, dmg, step === 3 ? '#ffd700' : '#00e5ff', step === 3 ? 1.6 : 1));
+            state.particles.push(new HitSpark(enemy.x, enemy.y, dmg, step === 3 ? '#ffd700' : '#d4a017', step === 3 ? 1.6 : 1));
             this._queueBurn(enemy, dmg);
             // ℤ mod-3 counter + φ lifesteal (primary hit only; the ∂ partial
             // second hit below never re-arms the counter or double-heals).
@@ -1241,7 +1254,7 @@ export class KatanaPlayer {
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
       if (diff <= band) {
         this.piWheelLastHit.set(enemy, state.gameTime);
-        enemy.takeDamage(dmg, this);
+        enemy.takeDamage(dmg, this, 'melee');
       }
     }
   }
@@ -1264,7 +1277,7 @@ export class KatanaPlayer {
     ctx.font = `bold ${13 * ts}px "Times New Roman", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#7fdbff';
+    ctx.fillStyle = '#d4a017';
     ctx.fillText('\u03c0', radius + 10, 0);
     ctx.restore();
   }
@@ -1531,7 +1544,7 @@ export class KatanaPlayer {
       state.particles.push(new Particle(
         this.x + rand(-10, 10), this.y + rand(-10, 10),
         Math.cos(a) * spd, Math.sin(a) * spd,
-        rand(3, 8), '#00e5ff', rand(0.3, 0.6)
+        rand(3, 8), '#d4a017', rand(0.3, 0.6)
       ));
     }
   }
@@ -1628,8 +1641,13 @@ export class KatanaPlayer {
   }
 
   // ── Damage ────────────────────────────────────────────────────────────────
-  takeDamage(dmg) {
+  takeDamage(dmg, source) {
     if (this.invincible > 0 || this.dashTimer > 0) return;
+    // 2026-08-07 (game-improvement): record what killed the player — the
+    // death epilogue shows "Slain by <source>" (enemy type / projectile /
+    // hazard / boss). Written BEFORE the lethal-branch guards so even
+    // shield-absorbed fatal frames keep a sensible cause.
+    if (source) state.lastHitSource = source;
     if (this.shieldHp > 0) {
       const absorbed = Math.min(this.shieldHp, dmg);
       this.shieldHp -= absorbed;
@@ -1703,8 +1721,8 @@ export class KatanaPlayer {
       for (const ghost of this.dashTrail) {
         ctx.save();
         ctx.globalAlpha = ghost.alpha * 0.45;
-        ctx.fillStyle = '#00e5ff';
-        ctx.shadowColor = '#00e5ff';
+        ctx.fillStyle = '#d4a017';
+        ctx.shadowColor = '#d4a017';
         ctx.shadowBlur = 10;
         ctx.font = `bold ${fontSize * (ghost.size || 1)}px "Times New Roman", serif`;
         ctx.textAlign = 'center';
@@ -1922,7 +1940,7 @@ export class KatanaPlayer {
       ctx.save();
       ctx.rotate(spin);
       ctx.lineCap = 'round';
-      ctx.shadowColor = isFinisher ? '#ffd700' : '#00e5ff';
+      ctx.shadowColor = isFinisher ? '#ffd700' : '#d4a017';
       ctx.shadowBlur = 15;
       ctx.strokeStyle = isFinisher ? 'rgba(255,240,180,0.95)' : 'rgba(180,240,255,0.9)';
       ctx.lineWidth = 6;
