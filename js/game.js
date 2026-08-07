@@ -8896,7 +8896,7 @@ class KatanaPlayer {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.piWheelAngle);
-    ctx.strokeStyle = a11y ? 'rgba(0,229,255,0.35)' : 'rgba(0,229,255,0.9)';
+    ctx.strokeStyle = a11y ? 'rgba(212,160,23,0.35)' : 'rgba(212,160,23,0.9)'; // 2026-08-07: ledger gold
     ctx.lineWidth = (a11y ? 2 : 6) * ts;
     ctx.beginPath();
     ctx.arc(0, 0, radius, -half, half);
@@ -9533,7 +9533,7 @@ class KatanaPlayer {
       ctx.globalAlpha = 0.15 + 0.85 * (1 - eased);
       ctx.beginPath();
       ctx.arc(0, 0, this.slashRadius, start, spin);
-      ctx.strokeStyle = isFinisher ? 'rgba(255,215,0,0.9)' : 'rgba(0,229,255,0.9)';
+      ctx.strokeStyle = isFinisher ? 'rgba(255,215,0,0.9)' : 'rgba(212,160,23,0.9)'; // 2026-08-07: ledger gold
       ctx.lineWidth = 2.5;
       ctx.lineCap = 'round';
       ctx.stroke();
@@ -9569,7 +9569,7 @@ class KatanaPlayer {
       ctx.lineCap = 'round';
       ctx.shadowColor = isFinisher ? '#ffd700' : '#d4a017';
       ctx.shadowBlur = 15;
-      ctx.strokeStyle = isFinisher ? 'rgba(255,240,180,0.95)' : 'rgba(180,240,255,0.9)';
+      ctx.strokeStyle = isFinisher ? 'rgba(255,240,180,0.95)' : 'rgba(232,196,90,0.9)'; // 2026-08-07: pale gold blade
       ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.moveTo(34, 0);
