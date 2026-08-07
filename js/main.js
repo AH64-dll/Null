@@ -1958,12 +1958,16 @@ let savedTs = '1';
 try { savedTs = localStorage.getItem('nz_textScale') || '1'; } catch (e) { /* privacy mode */ }
 const rawTextScale = parseFloat(savedTs);
 state.textScale = Number.isFinite(rawTextScale) ? Math.min(2, Math.max(0.8, rawTextScale)) : 1;
+try { document.documentElement.style.setProperty('--hud-scale', String(state.textScale)); } catch (e) { /* noop */ }
 if (tsSelect) {
   tsSelect.value = String(state.textScale);
   tsSelect.addEventListener('change', () => {
     const parsed = parseFloat(tsSelect.value);
     state.textScale = Number.isFinite(parsed) ? Math.min(2, Math.max(0.8, parsed)) : 1;
     tsSelect.value = String(state.textScale);
+    // 2026-08-07 (game-improvement): mirror textScale onto the DOM HUD (CSS
+    // custom property consumed by #hud font-size calc() rules).
+    try { document.documentElement.style.setProperty('--hud-scale', String(state.textScale)); } catch (e) { /* noop */ }
     try { localStorage.setItem('nz_textScale', tsSelect.value); } catch (e) { /* privacy mode */ }
   });
 }

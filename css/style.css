@@ -58,6 +58,16 @@ body {
   display: none !important;
 }
 
+/* 2026-08-07 (game-improvement): the Text Size setting (state.textScale,
+   0.8-2.0, canvas-only before) now also scales the DOM HUD text via a CSS
+   custom property — set live from ui.js on setting change. */
+#hud {
+  --hud-scale: 1;
+}
+#player-hp, #player-value {
+  font-size: calc(11px * var(--hud-scale, 1));
+}
+
 .hud-panel {
   background: rgba(250, 249, 246, 0.94);
   backdrop-filter: blur(4px);
@@ -791,12 +801,12 @@ body {
 }
 #boss-nameplate:not(.hidden) { display: flex; }
 #boss-nameplate-symbol {
-  font-size: 28px;
+  font-size: calc(28px * var(--hud-scale, 1));
   font-family: 'Times New Roman', serif;
   color: #333;
 }
 #boss-nameplate-name {
-  font-size: 16px;
+  font-size: calc(16px * var(--hud-scale, 1));
   font-weight: bold;
   font-family: 'Times New Roman', serif;
   color: #111;

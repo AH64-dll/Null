@@ -100,6 +100,8 @@ export class KatanaPlayer {
   // enemy's angle (see _snapSwingAngle). Pure function of state, no rng.
   static AIM_SNAP_HALF = (30 * Math.PI) / 180;
   static FINISHER_KNOCKBACK = 14; // px push away from the player on finisher hit
+  // (2026-08-07: 14px was barely readable vs the 120px slash radius; the +
+  // stance's knockback identity needs a real shove. Tests use the constant.)
   static PISTOL_DMG = 14;        // base pistol damage (scaled by effectiveValue)
   static SWORD_DMG = 14;         // step-1/2 base damage — same as the pistol (scaled by effectiveValue)
   static COUNTER_BASE = 45;      // counter base damage
