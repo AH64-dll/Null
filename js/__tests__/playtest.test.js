@@ -1082,9 +1082,7 @@ describe('Wave 2 powerup collection (Task E)', () => {
     state.pickups = [new Pickup(p.x, p.y, 'cplus')];
     update(1 / 60, 1 / 60);
     expect(p.maxHp).toBe(m0 + 20);
-    // natural regen (flat + maxHp-scaled) ticks before pickup collection (uses m0)
-    const regen = KatanaPlayer.REGEN + m0 * KatanaPlayer.REGEN_SLOPE;
-    expect(p.hp).toBeCloseTo(Math.min(m0 + 20, hp0 + 20 + regen), 1);
+    expect(p.hp).toBeCloseTo(Math.min(m0 + 20, hp0 + 20), 1);
   });
 
   it('π Circumference: piBuffTimer 8s on pickup', () => {

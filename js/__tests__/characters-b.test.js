@@ -353,11 +353,11 @@ describe('φ Phi — lifesteal', () => {
     expect(p.hp).toBe(40);
   });
 
-  it('does not break existing natural HP regen', () => {
+  it('does not auto-heal (natural regen removed)', () => {
     const p = phiPlayer();
     p.hp = 40;
     p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(40 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 5);
+    expect(p.hp).toBe(40);
   });
 });
 

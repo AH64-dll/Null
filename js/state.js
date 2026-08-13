@@ -192,8 +192,7 @@ export const state = {
   // permanentShrink: UNDEFINED BLEED (wave ≥ 80) — true once the arena-shrink
   // cycle runs permanently instead of in bands. SET to true by main.js
   // (Task E) at wave ≥ 80 (once); RESET to false in initGame (Task E). READ
-  // by js/hazards.js (Task C: keeps the shrink cycling) and by the HP regen
-  // gate in katana-player.js (Task D: regen disabled while true).
+  // by js/hazards.js (Task C: keeps the shrink cycling).
   permanentShrink: false,
   // doubleBossPending: W5 DOUBLE BOSS — endless waves 30/40/50/60/70… spawn
   // a second boss after the first dies. SET by endWave (wave.js, Task B) the

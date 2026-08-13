@@ -512,7 +512,7 @@ describe('BombProjectile', () => {
   });
 });
 
-describe('natural HP regen', () => {
+describe('no natural HP regen (auto-heal removed)', () => {
   beforeEach(() => {
     state.enemies = [];
     state.hitstop = 0;
@@ -520,51 +520,24 @@ describe('natural HP regen', () => {
     state.permanentShrink = false;
   });
 
-  it('heals 1.2 HP/s at 60fps', () => {
+  it('does not heal over time at 60fps', () => {
     const p = new Player('0');
     p.hp = 50;
     for (let i = 0; i < 60; i++) p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(50 + (KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE) * 60, 6);
+    expect(p.hp).toBe(50);
   });
 
-  it('60fps and 120fps heal the same over equal time', () => {
+  it('does not heal over time at 120fps', () => {
     const p = new Player('0');
-    p.hp = 50;
-    for (let i = 0; i < 60; i++) p.update(1 / 60);
-    const at60 = p.hp - 50;
     p.hp = 50;
     for (let i = 0; i < 120; i++) p.update(1 / 120);
-    expect(p.hp - 50).toBeCloseTo(at60, 6);
-  });
-
-  it('does not tick during hitstop', () => {
-    const p = new Player('0');
-    p.hp = 50;
-    state.hitstop = 0.2;
-    p.update(1 / 60);
-    expect(p.hp).toBe(50);
-    state.hitstop = 0;
-    p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(50 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 6);
-  });
-
-  it('does not tick during counter slow-mo', () => {
-    const p = new Player('0');
-    p.hp = 50;
-    state.perfectDodgeTimeDilation = 1.0;
-    p.update(1 / 60);
     expect(p.hp).toBe(50);
   });
 
-  it('does not tick while permanentShrink is active (UNDEFINED BLEED)', () => {
+  it('stays at full HP without ticking', () => {
     const p = new Player('0');
-    p.hp = 50;
-    state.permanentShrink = true;
     for (let i = 0; i < 60; i++) p.update(1 / 60);
-    expect(p.hp).toBe(50);
-    state.permanentShrink = false;
-    p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(50 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 6);
+    expect(p.hp).toBe(p.maxHp);
   });
 });
 

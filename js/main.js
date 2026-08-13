@@ -670,7 +670,7 @@ export function initGame() {
   state.gauntletIndex = 0;
   // W5 (Task E): UNDEFINED BLEED is a per-run flag — reset every run so no
   // arena-shrink permanence leaks from a previous run (set at wave ≥ 80 in
-  // update; consumed by hazards.js Task C + the regen gate Task D).
+  // update; consumed by hazards.js Task C).
   state.permanentShrink = false;
   // W5 (Task B): DOUBLE BOSS pending flag — reset every run so a second-boss
   // spawn armed by a previous run's endWave can't leak into a new run.
@@ -863,7 +863,7 @@ export function update(dt, playerDt = dt) {
 
   // W5 (Task E): UNDEFINED BLEED setter — at wave ≥ 80 the arena-shrink cycle
   // runs permanently (state.permanentShrink, declared by Task D; consumed by
-  // hazards.js Task C + the katana-player regen gate Task D). Idempotent:
+  // hazards.js Task C). Idempotent:
   // once set it stays set for the rest of the run (initGame resets it).
   if (state.wave >= 80) state.permanentShrink = true;
 

@@ -28,10 +28,9 @@ export const Camera = {
       state.flashAlpha = 0;
       state.zoomHold = 0;
       // hitstop: main.js only decrements it when the freeze applies (which
-      // accessibilityMode disables), so a set value would linger forever and
-      // permanently block the natural HP regen (katana-player.js reads
-      // state.hitstop <= 0). Zero it here — the game update that follows may
-      // re-set it, but apply()/reset() below re-zero what reaches the draw.
+      // accessibilityMode disables), so a set value would linger forever.
+      // Zero it here — the game update that follows may re-set it, but
+      // apply()/reset() below re-zero what reaches the draw.
       state.hitstop = 0;
       kickX = 0;
       kickY = 0;

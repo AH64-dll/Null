@@ -103,8 +103,7 @@ describe('Pickup collection through the real update loop', () => {
     update(1 / 60, 1 / 60);
 
     expect(state.pickups).toEqual([]);
-    // +1 tick of regen (flat + maxHp-scaled) rides the same frame
-    expect(p.hp).toBeCloseTo(p.maxHp * 0.8 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 1);
+    expect(p.hp).toBeCloseTo(p.maxHp * 0.8, 1);
   });
 
   it('medkit is NOT consumed at full HP', () => {
@@ -128,8 +127,7 @@ describe('Pickup collection through the real update loop', () => {
     update(1 / 60, 1 / 60);
 
     expect(state.pickups).toEqual([]);
-    // +1 tick of regen (flat + maxHp-scaled) rides the same frame
-    expect(p.hp).toBeCloseTo(Math.min(p.maxHp, p.maxHp * 0.5 + 30 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE), 1);
+    expect(p.hp).toBeCloseTo(Math.min(p.maxHp, p.maxHp * 0.5 + 30), 1);
   });
 
   it('value pickup grants +5 value and +50 score via the live pickup filter', () => {

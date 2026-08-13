@@ -468,7 +468,7 @@ describe('R2 ROUND UP (Task E)', () => {
       pressKey('j');
       for (let i = 0; i < 29; i++) update(1 / 60, 1 / 60); // 0.4833s < 0.5s
       expect(spy).not.toHaveBeenCalled();               // no swing during the hold
-      expect(p.hp).toBeGreaterThan(p.maxHp - 21);       // no heal (regen may tick up)
+      expect(p.hp).toBeGreaterThan(p.maxHp - 21);       // no heal applied
       expect(p.hp).toBeLessThan(p.maxHp);               // …and definitely no +20 cashout
       expect(state.roundUpCd).toBe(0);
       expect(near.hp).toBe(75);

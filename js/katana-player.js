@@ -117,13 +117,6 @@ export class KatanaPlayer {
   static HURT_HITSTOP = 0.04;    // player hurt feedback
   static HURT_SHAKE = 2.5;
   static HURT_FLASH = 0.25;      // red vignette duration
-  static REGEN = 0.02;           // HP per (dt*60) tick ≈ 1.2 HP/s @ 60Hz
-  static REGEN_SLOPE = 0.006;    // +0.6% of maxHp per second (balance study
-                                 // 2026-08-11): flat regen ≈ 0.2–0.5%/s of a
-                                 // late-game pool — irrelevant against 50–60%
-                                 // hits. Scaled term keeps early game ≈ HEAD
-                                 // (+0.5 HP/s @ 85) and makes later pools
-                                 // (300+) self-sustaining between waves.
   // ── Wave-7 characters (Task A: √2 Radical + π Pi) ──
   // √2 Radical (rootRamp): consecutive hits on the SAME enemy ramp the
   // damage ×ROOT_RAMP per hit, capped at ROOT_MAX_STACKS; hitting any other
@@ -658,12 +651,13 @@ export class KatanaPlayer {
       }
     }
 
-    // Natural HP regen — dt-normalized; frozen during hitstop / counter
-    // slow-mo and while UNDEFINED BLEED is active (state.permanentShrink —
-    // set by main.js Task E at wave ≥ 80, reset in initGame).
-    if (this.hp < this.maxHp && state.hitstop <= 0 && state.perfectDodgeTimeDilation <= 0 && !state.permanentShrink) {
-      this.hp = Math.min(this.maxHp, this.hp + (KatanaPlayer.REGEN + this.maxHp * KatanaPlayer.REGEN_SLOPE) * dt * 60);
-    }
+    // NO natural HP regen (2026-08-14): health comes ONLY from leveling up
+    // (ROUND UP milestone +20), killing enemies (lifesteal / kill reward),
+    // and ground pickups (HP pickup, medkit, C+). Auto-healing was removed
+    // after a bug report: the old (REGEN + maxHp × REGEN_SLOPE) × dt × 60
+    // formula healed ~37% of max HP per second (the ×60 normalization scaled
+    // the slope term 60× beyond its intended 0.6%/s), refilling the bar in
+    // ~2.7s after any hit.
 
     // Aim toward mouse when not dashing; locked during a swing windup so the
     // arc direction is a commitment (the burst windup locks its cast aim too).

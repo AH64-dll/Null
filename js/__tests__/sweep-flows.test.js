@@ -377,9 +377,7 @@ describe('pickup collection effects (sweep #8)', () => {
     state.pickups = [new Pickup(p.x, p.y, 'hp')];
     update(1 / 60);
     const heal = Math.max(30, p.maxHp * 0.15);
-    // natural regen (flat + maxHp-scaled term) also ticks this frame
-    const regen = (KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE) * (1 / 60) * 60;
-    expect(p.hp).toBeCloseTo(50 + heal + regen, 5);
+    expect(p.hp).toBeCloseTo(50 + heal, 5);
     expect(state.pickups).toHaveLength(0);
   });
 
@@ -388,8 +386,7 @@ describe('pickup collection effects (sweep #8)', () => {
     p.hp = 50;
     state.pickups = [new Pickup(p.x, p.y, 'medkit')];
     update(1 / 60);
-    const regen = (KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE) * (1 / 60) * 60;
-    expect(p.hp).toBeCloseTo(50 + p.maxHp * 0.3 + regen, 5);
+    expect(p.hp).toBeCloseTo(50 + p.maxHp * 0.3, 5);
     expect(state.pickups).toHaveLength(0);
 
     // full HP → medkit stays on the field
@@ -422,10 +419,8 @@ describe('pickup collection effects (sweep #8)', () => {
     p.hp = 50;
     state.pickups = [new Pickup(p.x, p.y, 'cplus')];
     update(1 / 60);
-    // the regen tick runs BEFORE pickup collection → slope uses maxBefore
-    const regen = (KatanaPlayer.REGEN + maxBefore * KatanaPlayer.REGEN_SLOPE) * (1 / 60) * 60;
     expect(p.maxHp).toBe(maxBefore + 20);
-    expect(p.hp).toBeCloseTo(50 + 20 + regen, 5);
+    expect(p.hp).toBeCloseTo(50 + 20, 5);
   });
 
   it('pic pickup arms the 8s π circumference buff', () => {
