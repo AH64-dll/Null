@@ -68,8 +68,35 @@ export class LedgerFragmentPickup {
     ctx.rotate(this.rot);
     ctx.font = `${16 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Ledger page glyph (2026-08-11): the 📄 emoji leaked into the
+    // monochrome ledger world; replaced with a drawn paper sheet — body,
+    // folded corner, and two ledger lines. Deterministic cosmetics.
     ctx.fillStyle = '#8a7a5a';
-    ctx.fillText('📄', 0, 0);
+    const ps = 11 * (state.textScale || 1);
+    ctx.beginPath();
+    // paper body — moveTo/lineTo only: ctx.rect is missing from several
+    // test-probe ctx mocks, and this path needs nothing rect() adds.
+    ctx.moveTo(-ps * 0.55, -ps * 0.7);
+    ctx.lineTo(ps * 0.55, -ps * 0.7);
+    ctx.lineTo(ps * 0.55, ps * 0.7);
+    ctx.lineTo(-ps * 0.55, ps * 0.7);
+    ctx.fill(); // fill() implicitly closes the subpath — no closePath() call
+    // folded top-right corner reads as a lighter triangle
+    ctx.beginPath();
+    ctx.moveTo(ps * 0.55, -ps * 0.7);
+    ctx.lineTo(ps * 0.55, -ps * 0.2);
+    ctx.lineTo(ps * 0.15, -ps * 0.7);
+    ctx.fillStyle = '#f5f2ec';
+    ctx.fill();
+    // ledger lines
+    ctx.strokeStyle = '#6b5f45';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-ps * 0.35, -ps * 0.15);
+    ctx.lineTo(ps * 0.3, -ps * 0.15);
+    ctx.moveTo(-ps * 0.35, ps * 0.15);
+    ctx.lineTo(ps * 0.3, ps * 0.15);
+    ctx.stroke();
     const alpha = clamp(this.life / 3, 0, 1);
     ctx.globalAlpha = alpha * 0.5;
     ctx.fillStyle = '#c8b88a';

@@ -4,6 +4,7 @@ import { EnemyProjectile } from '../enemy-projectile.js';
 import { pickEnemyType } from '../enemy-utils.js';
 import { state } from '../state.js';
 import { Player } from '../player.js';
+import { KatanaPlayer } from '../katana-player.js';
 import { hooks } from '../hooks.js';
 import { ENEMY_UNLOCK_WAVE } from '../../data/enemies.js';
 import { LEDGER_FRAGMENTS } from '../../data/lore.js';
@@ -1070,6 +1071,34 @@ describe('W3 n! Factorial (Task A)', () => {
     e.takeDamage(9999, state.player);
     expect(state.player.value - valueBefore).toBe(20);
   });
+
+  it('the snowball is bounded — a 60s-neglected factorial is still killable (2026-08-11 regression)', () => {
+    // User: "the unkillable enemies still exist". The unbounded ×N! growth
+    // (value 399,168,000 / hp 82,148,775,135 after 30s, full refill every
+    // 2.5s) made any neglected factorial literally unkillable, and its kill
+    // payout would add millions of maxHp. Now: value plateaus at
+    // FACTORIAL_VALUE_CAP and maxHp at FACTORIAL_HP_CAP × the spawn maxHp —
+    // the snowball identity holds, the softlock is gone.
+    const e = new Enemy(10, 100, 100, 'factorial');
+    const baseMaxHp = e.maxHp;
+    for (let s = 0; s < 60 * 60; s++) e.update(1 / 60); // 60s of neglect
+    expect(e.value).toBeLessThanOrEqual(2000);          // value plateau
+    expect(e.maxHp).toBeLessThanOrEqual(baseMaxHp * 4); // hp plateau
+    expect(e.maxHp).toBeGreaterThan(baseMaxHp);         // still snowballs
+    // and the plateaued monster is killable in bounded hits (tap = 74 at
+    // player value 300): ≤ ceil(4×base/74)+1 = well under 200 taps.
+    const p = state.player;
+    p.value = 300;
+    const tap = KatanaPlayer.PISTOL_DMG + 200 * 0.3; // effectiveValue(300) = 200
+    let hits = 0;
+    e.hp = e.maxHp;
+    while (e.hp > 0 && hits < 200) {
+      e.takeDamage(tap, p);
+      hits++;
+    }
+    expect(e.dead).toBe(true);
+    expect(hits).toBeLessThanOrEqual(200);
+  });
 });
 
 describe('W3 Amicable pair 220/284 (Task A)', () => {
@@ -1252,6 +1281,40 @@ describe('W3 √ Radix (Task A)', () => {
     const valueBefore = state.player.value;
     e.takeDamage(9999, state.player);
     expect(state.player.value - valueBefore).toBe(8);
+  });
+
+  it('real hits floor at maxHp×0.06 — a radix dies in ≤17 hits at ANY scale (2026-08-11 regression)', () => {
+    // User: "the unkillable enemy glitch is back". The √ shape is fixed
+    // compression while maxHp scales linearly — via the real spawner a radix
+    // at wave 14/18/22/26 (hp 507/789/1167/1623) needed 169/263/389/541 taps
+    // to kill (and 6008 at value 2000) = minutes of focused fire on ONE
+    // enemy. Real hits (≥10) floor at maxHp×0.06 → ≤17 hits at every scale;
+    // the anti-burst identity survives (√ still compresses big hits below
+    // the floor) and micro-hits keep the raw √ shape (pinned above).
+    const tap = 14 + 600 * 0.3; // realistic wave-26 pistol tap
+    for (const [hp, expectHits] of [[507, 17], [1623, 17], [18024, 17], [78, 17]]) {
+      const e = new Enemy(10, 100, 100, 'radix');
+      e.maxHp = hp;
+      e.hp = hp;
+      let hits = 0;
+      while (e.hp > 0 && hits < 30) {
+        e.takeDamage(tap, state.player);
+        hits++;
+      }
+      expect(e.dead, `hp ${hp}: ${hits} taps`).toBe(true);
+      expect(hits).toBeLessThanOrEqual(17);
+    }
+    // Shape pins hold at small hp (pinned above); at scale the floor
+    // dominates and the efficiency identity is preserved: a 9999 hit and a
+    // 194 hit both land maxHp×0.06, so small hits are ~50× more efficient
+    // per input damage (194→1081 amplification vs 9999→1081 compression).
+    const e = new Enemy(10, 100, 100, 'radix');
+    e.maxHp = 18024;
+    e.hp = 18024;
+    e.takeDamage(9999, state.player);
+    expect(18024 - e.hp).toBe(1081); // floor(maxHp×0.06) — big hit compressed
+    e.takeDamage(194, state.player);
+    expect(e.hp).toBe(18024 - 1081 - 1081); // small hit amplified to the floor
   });
 });
 
@@ -1810,6 +1873,39 @@ describe('Task A: W4 theorem effects on the Enemy (recursion / zeroPickups / und
     expect(copies.length).toBe(1);
     expect(copies[0].value).toBe(Math.max(1, Math.floor(10 * 0.3)));
     expect(copies[0].anomaly).toBe('recursive'); // the copy re-enters itself
+  });
+
+  it('recursion bottoms out at value 1 — the "number one" chain terminates (2026-08-11 regression)', () => {
+    // User: "the number-one enemy does not die — it splits into another
+    // number one". The copy formula max(1, floor(value×0.3)) has a FIXED
+    // POINT at value 1: with the theorem every enemy carries the anomaly, so
+    // a value-1 kill spawned another value-1 forever (measured chain:
+    // 64 → 19 → 5 → 1 → 1 → 1 → … — 22 value-1 members in 25 generations,
+    // unbounded; a real wave batch never cleared). The copy is now gated on
+    // value > 1: the chain descends to the terminal 1 and the kill lands.
+    state.theorems = ['recursion'];
+    state.fragmentsPickedUp = LEDGER_FRAGMENTS.map((f) => f.id);
+    window.rng = () => 0.9;
+    const values = [];
+    let frontier = [new Enemy(64, 100, 100, 'normal')];
+    let depth = 0;
+    while (frontier.length > 0 && depth < 30) {
+      const next = [];
+      for (const en of frontier) {
+        values.push(en.value);
+        const before = state._spawnQueue.length;
+        en.takeDamage(99999, state.player);
+        next.push(...state._spawnQueue.splice(before));
+      }
+      frontier = next;
+      depth++;
+    }
+    expect(values).toEqual([64, 19, 5, 1]); // descends and STOPS at 1
+    // and the terminal value-1 dies without re-entering:
+    const one = new Enemy(1, 200, 200, 'normal');
+    one.takeDamage(99999, state.player);
+    expect(one.dead).toBe(true);
+    expect(state._spawnQueue.filter((x) => x instanceof Enemy)).toHaveLength(0);
   });
 
   it('no theorem at wave 1 → no anomaly (baseline preserved)', () => {

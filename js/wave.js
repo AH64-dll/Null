@@ -234,6 +234,11 @@ export function startWave() {
 export function endWave() {
   state.waveState = 'rest';
   state.waveTimer = 0;
+  // "Rests taken" counter (sweep-flows 2026-08-11): declared + reset in
+  // initGame but never incremented — a dead contract field. Bumped per
+  // cleared wave here, the single rest-transition point. Pure counter, no
+  // rng — seeded playthroughs are untouched.
+  state.restCount += 1;
   playWaveComplete();
   for (let i = 0; i < 3; i++) {
     // W5 ZERO-SUM (Task B): wave ≥ 51 — value pickups stop spawning (HP

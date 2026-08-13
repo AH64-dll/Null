@@ -191,7 +191,7 @@ describe('e Euler — compound growth', () => {
     e.takeDamage(1000, p);
     expect(e.dead).toBe(true);
     expect(p.value).toBe(6); // floor(10 × 0.6) — the 0.6 absorbMult field
-    expect(p.maxHp - 1e9).toBeCloseTo(0.6, 4); // maxHp += absorbed × 0.1 (float ULP at 1e9 scale)
+    expect(p.maxHp - 1e9).toBeCloseTo(0.72, 4); // maxHp += absorbed × 0.12 (float ULP at 1e9 scale)
   });
 
   it('consumes zero rng — the tick is pure dt math (seed-deterministic by construction)', () => {

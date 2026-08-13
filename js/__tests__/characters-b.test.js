@@ -357,7 +357,7 @@ describe('φ Phi — lifesteal', () => {
     const p = phiPlayer();
     p.hp = 40;
     p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(40 + KatanaPlayer.REGEN, 5);
+    expect(p.hp).toBeCloseTo(40 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 5);
   });
 });
 

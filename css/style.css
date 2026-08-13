@@ -170,7 +170,7 @@ body {
 
 @keyframes tagline-reveal {
   from { opacity: 0; }
-  to { opacity: 0.5; }
+  to { opacity: 1; }
 }
 
 @keyframes btn-border-pulse {
@@ -212,7 +212,7 @@ body {
 
 #start-screen .tagline {
   font-size: 13px;
-  color: #888;
+  color: #666;
   margin-bottom: 0;
   font-style: italic;
   animation: tagline-reveal 1.5s ease-out 1.2s both;
@@ -402,6 +402,32 @@ body {
   font-size: 10px;
   color: #555;
 }
+/* (GoUI 2026-08-11): .settings-group label forces justify-content:
+   space-between on every label, so the a11y checkboxes were pushed to the
+   far edge of their labels with a huge dead gap ([☐]······Reduce motion).
+   Toggle labels pin the checkbox directly beside its text instead. */
+.toggle-row label {
+  justify-content: flex-start;
+  gap: 6px;
+  width: auto;
+}
+#show-key-bindings { white-space: nowrap; }
+
+/* Volume slider (2026-08-11): the native range input renders with the
+   browser's default blue accent, breaking the monochrome ledger palette.
+   accent-color tints both track fill and thumb in ink gray. */
+input[type="range"] {
+  accent-color: #333;
+  cursor: pointer;
+}
+
+/* OPERATORS strip (2026-08-11): six entries in a 3×2 grid read crowded at
+   the inherited base size — shrink one notch, loosen the gaps, mute to the
+   ledger footnote tone. */
+.operators-grid {
+  font-size: 11px;
+  color: #444;
+}
 
 .action-buttons {
   display: flex;
@@ -583,7 +609,21 @@ body {
 }
 #codex-close-btn:hover { background: #f5f5f5; }
 
-/* Character Select */
+/* Character Select
+   (GoCharSel 2026-08-11) Rework for the user complaint "char-select looks
+   bad": the picker (13 digit cards + 10 theorem cards) outgrew the fixed
+   10:7 wrapper (~700px tall on every desktop), so the old
+   justify-content:center clipped the SELECT DIGIT title and the BACK button
+   off-screen with NO way to scroll (body overflow:hidden). Fixes:
+     - overflow-y:auto + auto-margin safe centering: the stack centers when
+       it fits and scrolls from the top when it overflows (a plain centered
+       flex clips the scrollable top edge — the classic flexbox overflow
+       bug).
+     - paper/ink ledger palette matching #start-screen (rgba(250,249,246))
+       instead of flat white; compact 126px border-box cards (7 per row) so
+       two rows carry all 13 digits and the stack fits the 700px wrapper.
+     - typographic compaction (28px title, 13px names, 10px desc) keeps the
+       whole picker on one screen; hover/selected states in ink. */
 #character-select {
   position: absolute;
   top: 0; left: 0;
@@ -591,18 +631,30 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  background: rgba(255,255,255,0.96);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cfc8b8 transparent;
+  background: rgba(250,249,246,0.96);
   pointer-events: all;
   z-index: 15;
+  box-sizing: border-box;
+  padding: 12px 20px;
 }
+/* Safe centering: when the stack is shorter than the wrapper the auto
+   margins absorb the free space (centered); when it overflows they collapse
+   to 0 so scrolling starts at the top instead of clipping it. */
+#character-select > :first-child { margin-top: auto; }
+#character-select > :last-child { margin-bottom: auto; }
+#character-select::-webkit-scrollbar { width: 8px; }
+#character-select::-webkit-scrollbar-thumb { background: #cfc8b8; }
+#character-select::-webkit-scrollbar-track { background: transparent; }
 #character-select.hidden { display: none !important; }
 #character-select:not(.hidden) { display: flex; }
 #character-select h1 {
-  font-size: 36px;
-  letter-spacing: 12px;
+  font-size: 27px;
+  letter-spacing: 9px;
   color: #111;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   font-family: 'Times New Roman', serif;
 }
 .char-select-subtitle {
@@ -612,17 +664,23 @@ body {
   margin-bottom: 24px;
   font-family: 'Times New Roman', serif;
 }
+/* Scoped override: the shared .char-select-subtitle is also used by the
+   leaderboard viewer; only tighten it on the char-select screen. */
+#character-select .char-select-subtitle {
+  color: #777;
+  margin-bottom: 8px;
+}
 #character-cards {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
-  margin-bottom: 20px;
+  margin-bottom: 8px;
 }
 .char-card {
-  width: 150px;
-  padding: 16px 12px;
-  border: 2px solid #ddd;
+  width: 126px;
+  padding: 9px 8px;
+  border: 1px solid #cfc8b8;
   text-align: center;
   cursor: pointer;
   transition: border-color 0.2s, transform 0.15s;
@@ -630,15 +688,48 @@ body {
   pointer-events: all;
   font-family: 'Times New Roman', serif;
 }
-.char-card:hover { border-color: #555; transform: translateY(-3px); }
-.char-card.locked { opacity: 0.4; cursor: default; pointer-events: none; }
-.char-card.selected { border-color: #111; background: #f8f8f8; }
-.char-card-symbol { font-size: 36px; color: #333; margin-bottom: 6px; }
-.char-card-name { font-size: 16px; font-weight: bold; color: #111; margin-bottom: 4px; }
-.char-card-desc { font-size: 11px; color: #888; font-style: italic; }
-.char-card-unlock { font-size: 10px; color: #bbb; margin-top: 6px; }
-.char-best-wave { font-size: 13px; color: #888; font-style: italic; margin-bottom: 12px; font-family: 'Times New Roman', serif; }
-#char-back-btn { margin-top: 8px; }
+.char-card:hover { border-color: #111; transform: translateY(-3px); }
+.char-card.locked { opacity: 0.45; cursor: default; pointer-events: none; }
+.char-card.selected { border-color: #111; background: #efe9dc; box-shadow: 0 0 0 1px #111; }
+.char-card-symbol { font-size: 26px; color: #111; margin-bottom: 3px; }
+.char-card-name { font-size: 13px; font-weight: bold; color: #111; margin-bottom: 3px; letter-spacing: 0.5px; }
+.char-card-desc { font-size: 10px; color: #777; font-style: italic; line-height: 1.3; }
+/* (GoCharSel 2026-08-11) stat strip added by renderCharacterSelect: shows
+   the starting value + absorb multiplier each digit brings to a run. */
+.char-card-stat { font-size: 9.5px; color: #555; margin-top: 5px; letter-spacing: 0.4px; }
+.char-card-unlock { font-size: 9px; color: #999; margin-top: 4px; font-style: italic; }
+.char-best-wave { font-size: 12px; color: #777; font-style: italic; margin-bottom: 4px; font-family: 'Times New Roman', serif; }
+/* Theorem picker lives on the same screen: narrower scoped cards so 5 fit a
+   row inside the 760px panel. */
+#theorem-panel {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 6px;
+}
+#theorem-panel h3 {
+  font-size: 13px;
+  color: #111;
+  letter-spacing: 8px;
+  margin: 4px 0 3px 0;
+  font-family: 'Times New Roman', serif;
+}
+#theorem-cards {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 4px;
+}
+#theorem-cards .char-card {
+  width: 118px;
+  padding: 7px 8px;
+}
+#theorem-cards .char-card-name { font-size: 11px; }
+#theorem-cards .char-card-desc { font-size: 9px; }
+#char-back-btn { margin-top: 8px; margin-bottom: 4px; }
 
 /* Achievements */
 #achievements-viewer {
@@ -880,3 +971,55 @@ body {
 #btn-restart, #btn-quit {
   margin-top: 8px;
 }
+
+/* ── Wave-start ink-stamp banner (2026-08-11) ──
+   "WAVE N" stamps in at the start of each active wave. Pure CSS animation:
+   stamp-in → hold → fade, ending opacity:0 forwards so no JS timer is
+   needed. ui.js restarts it by toggling the .stamp-in class with a reflow.
+   #hud is pointer-events:none, so the banner never blocks input. */
+#wave-banner {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(1);
+  font-family: 'Times New Roman', serif;
+  font-size: 46px;
+  font-weight: bold;
+  letter-spacing: 14px;
+  color: #111111;
+  text-align: center;
+  pointer-events: none;
+  z-index: 25;
+  opacity: 0;
+  /* doubled ledger-stamp frame */
+  border: 2px solid rgba(17, 17, 17, 0.9);
+  outline: 1px solid rgba(17, 17, 17, 0.9);
+  outline-offset: 4px;
+  padding: 10px 26px;
+}
+#wave-banner.stamp-in {
+  animation: wave-stamp 1.9s ease forwards;
+}
+@keyframes wave-stamp {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(1.35); letter-spacing: 26px; }
+  14%  { opacity: 1; transform: translate(-50%, -50%) scale(1);    letter-spacing: 14px; }
+  78%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ── Menu transitions (2026-08-11) ──
+   Screens previously snapped in/out with instant classList toggles (art
+   audit: "no transitions anywhere"). A shared screen-level fade keeps the
+   ledger doc aesthetic without per-element animation risk. */
+#start-screen, #character-select, #game-over, #pause-screen,
+#achievements-viewer, #leaderboard-viewer, #exchange-viewer, #codex-viewer {
+  animation: screen-fade-in 0.18s ease-out;
+}
+@keyframes screen-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* In-game fade for the HUD when a run ends / restarts (same audit). The
+   .hidden rule forces display:none !important, so a pure opacity transition
+   can never animate — the rule was dead (WireAudit 2026-08-11). */

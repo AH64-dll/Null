@@ -4,11 +4,11 @@ import { CHARACTERS, isCharacterUnlocked } from '../data/characters.js';
 import { ENEMY_TYPES } from '../data/enemies.js';
 import { THEOREMS } from '../data/theorems.js';
 import { SHOP_ITEMS } from '../data/shop.js';
+import { ACHIEVEMENTS } from '../data/achievements.js';
 import { getOperator } from '../data/operators.js';
 import { state } from './state.js';
 
 let lastDisplayedWave = 0;
-let waveBannerTimer = 0;
 let lastKillCount = 0;
 
 // W3 event banner DOM node (created lazily — ui.js is self-contained and does
@@ -22,6 +22,9 @@ const _hudCache = {
   hpBar: null,
   hpContainer: null,
   shieldBar: null,
+  valueText: null,
+  valueBar: null,
+  enemiesLeft: null,
   bossHpContainer: null,
   bossHpBar: null,
   waveText: null,
@@ -31,13 +34,15 @@ const _hudCache = {
   panels: [],
 };
 let _hudCacheReady = false;
-// Guard so the 9 hidden panels are toggled exactly once per play session.
+// Guard so the hidden panels are toggled exactly once per play session.
 let _panelsHidden = false;
 
-const _PANEL_IDS = [
-  'player-value',
-  'value-bar-wrapper',
-];
+// The value readout was hidden by the minimal-HUD workstream; the design
+// audit (2026-08-11) flagged "value invisible during play" as a core
+// comprehension problem — value IS the progression fantasy (damage, maxHp
+// growth, absorbs). Keep the once-per-session hide mechanism for rollback,
+// but with an EMPTY panel list: nothing is hidden during play anymore.
+const _PANEL_IDS = [];
 
 // Track last written values so we only touch the DOM when something changed.
 let _lastHpText = null;
@@ -48,6 +53,9 @@ let _lastWaveText = null;
 let _lastScoreText = null;
 let _lastKillsText = null;
 let _lastStanceText = null;
+let _lastValueText = null;
+let _lastValPct = null;
+let _lastEnemiesLeft = null;
 // W6 (Task D): high-contrast class mirror of state.highContrast (declared in
 // state.js; SET + reset by main.js Task E from #high-contrast-toggle).
 let _lastHc = false;
@@ -58,6 +66,9 @@ function _initHudCache() {
   _hudCache.hpBar = document.getElementById('hp-bar');
   _hudCache.hpContainer = document.getElementById('hp-bar-container');
   _hudCache.shieldBar = document.getElementById('shield-bar');
+  _hudCache.valueText = document.getElementById('player-value');
+  _hudCache.valueBar = document.getElementById('value-bar');
+  _hudCache.enemiesLeft = document.getElementById('hud-enemies-left');
   _hudCache.bossHpContainer = document.getElementById('boss-hp-container');
   _hudCache.bossHpBar = document.getElementById('boss-hp-bar');
   _hudCache.waveText = document.getElementById('hud-wave');
@@ -66,6 +77,35 @@ function _initHudCache() {
   _hudCache.stanceIndicator = document.getElementById('stance-indicator');
   _hudCache.panels = _PANEL_IDS.map(id => document.getElementById(id));
   _hudCacheReady = true;
+}
+
+let _waveBannerEl = null;
+
+// Wave-start banner: an ink-stamp "WAVE N" that stamps in and fades out
+// purely via the CSS `wave-stamp` animation (no JS timer — the animation
+// ends opacity:0 forwards). Same self-contained pattern as the event banner:
+// created lazily so ui.js needs no index.html markup changes.
+// Restart/quit flow (critic QACritic 2026-08-11): the gate below compares
+// state.wave to the last displayed wave (module-level lastDisplayedWave);
+// without a per-run reset, a run that dies on wave N suppresses the banner
+// for wave N on the very next run.
+export function resetWaveBanner() {
+  lastDisplayedWave = 0;
+}
+
+function _showWaveBanner(text) {
+  if (!_waveBannerEl) {
+    _waveBannerEl = document.createElement('div');
+    _waveBannerEl.id = 'wave-banner';
+    const hud = _hudCache.hud || document.getElementById('hud');
+    (hud || document.body).appendChild(_waveBannerEl);
+  }
+  _waveBannerEl.textContent = text;
+  _waveBannerEl.classList.remove('stamp-in');
+  // Force a reflow so a repeat banner (same class re-add) restarts the
+  // animation instead of being a no-op.
+  void _waveBannerEl.offsetWidth;
+  _waveBannerEl.classList.add('stamp-in');
 }
 
 // Lazily create the W3 event banner: an absolutely-positioned ledger-style
@@ -175,9 +215,34 @@ export function updateHUD() {
     _lastLowHp = lowHp;
   }
 
-  // Task D: in-run ledger strip (wave / score / absorbed) — top-right, written
-  // only when values change.
-  const waveText = `WAVE ${state.wave}`;
+  // Value readout (restored 2026-08-11): the absorbed-value number and a bar
+  // showing progress to the next 50-value milestone — value drives damage,
+  // maxHp growth and the whole absorb fantasy, and it was invisible during
+  // play before. Written only on change, like every other HUD widget.
+  const valueText = `VALUE: ${Math.floor(p.value)}`;
+  if (valueText !== _lastValueText) {
+    if (_hudCache.valueText) _hudCache.valueText.textContent = valueText;
+    _lastValueText = valueText;
+  }
+  const VAL_TIER = 50;
+  const valRaw = p.value % VAL_TIER;
+  const valPct = clamp((valRaw < 0 ? 0 : valRaw) / VAL_TIER * 100, 0, 100);
+  if (valPct !== _lastValPct) {
+    if (_hudCache.valueBar) _hudCache.valueBar.style.width = `${valPct}%`;
+    _lastValPct = valPct;
+  }
+
+  // Task D: in-run ledger strip (wave / score / absorbed / enemies left) —
+  // top-right, written only when values change. The campaign goal (wave 25)
+  // is now visible in normal mode ("WAVE 5/25") so players know the run is
+  // a climb to a finish line, not a flat endless slog (design audit
+  // 2026-08-11: the wave-25 campaign goal was never communicated).
+  // (GoUI 2026-08-11): campaign modes end at wave 25 — main.js's win gate is
+  // `gameMode !== 'endless' && gameMode !== 'gauntlet'`, so normal, DAILY and
+  // WEEKLY all climb to the finish line. The suffix must mirror that gate,
+  // or daily/weekly players never learn the goal exists (Judge challenge 3).
+  const campaign = state.gameMode !== 'endless' && state.gameMode !== 'gauntlet';
+  const waveText = `WAVE ${state.wave}${campaign ? '/25' : ''}`;
   if (waveText !== _lastWaveText) {
     if (_hudCache.waveText) _hudCache.waveText.textContent = waveText;
     _lastWaveText = waveText;
@@ -191,6 +256,25 @@ export function updateHUD() {
   if (killsText !== _lastKillsText) {
     if (_hudCache.killsText) _hudCache.killsText.textContent = killsText;
     _lastKillsText = killsText;
+  }
+  // Enemies left in the current wave: alive on screen + not-yet-spawned
+  // quota. Lets the player read the wave's end instead of waiting on dead
+  // air (design audit N2: no enemy-remaining readout anywhere).
+  const alive = state.enemies.filter(e => !e.dead && !e.dying).length;
+  const toSpawn = Math.max(0, state.maxEnemies - state.waveSpawnCount);
+  const enemiesLeft = alive + toSpawn;
+  if (enemiesLeft !== _lastEnemiesLeft) {
+    if (_hudCache.enemiesLeft) _hudCache.enemiesLeft.textContent = String(enemiesLeft);
+    _lastEnemiesLeft = enemiesLeft;
+  }
+
+  // Wave-start ink-stamp banner (design audit 2026-08-11): "WAVE N" stamps in
+  // on the first frame of each active wave. Purely presentational, driven
+  // off state.wave — no timers, no rng. Skipped in accessibilityMode
+  // (reduce-motion; the canvas floating text remains as the fallback).
+  if (state.wave !== lastDisplayedWave && state.waveState === 'active' && state.wave > 0) {
+    lastDisplayedWave = state.wave;
+    if (!state.accessibilityMode) _showWaveBanner(`WAVE ${state.wave}`);
   }
 
   // OPERATORS stance indicator (2026-08-06): all OWNED operator symbols with
@@ -243,31 +327,16 @@ export function renderAchievements() {
     unlocked = JSON.parse(localStorage.getItem('nz_achievements') || '[]');
   } catch (e) { /* privacy mode / corrupt data: fall back to empty */ }
   const container = document.getElementById('achievement-list');
-  const ACHIEVEMENTS = [
-    { id: 'firstKill',   name: 'First Blood',     desc: 'Kill your first enemy' },
-    { id: 'value10',     name: 'Value',           desc: 'Reach absorbed value 10' },
-    { id: 'value50',     name: 'Milestone',       desc: 'Reach absorbed value 50' },
-    { id: 'value200',    name: 'Crowned',         desc: 'Reach absorbed value 200' },
-    { id: 'wave5',       name: 'Survivor',        desc: 'Reach wave 5' },
-    { id: 'wave10',      name: 'Veteran',         desc: 'Reach wave 10' },
-    { id: 'wave15',      name: 'Overflow',        desc: 'Reach wave 15' },
-    { id: 'wave20',      name: 'Unstoppable',     desc: 'Reach wave 20' },
-    { id: 'wave25',      name: 'The Void',        desc: 'Reach wave 25' },
-    { id: 'bossKill',    name: 'Warden Slayer',   desc: 'Defeat a boss' },
-    { id: 'combo25',     name: 'Combo King',      desc: 'Reach a 25 combo streak' },
-    { id: 'combo50',     name: 'Masterstroke',    desc: 'Reach a 50 combo streak' },
-    { id: 'frag10',      name: 'Collector',       desc: 'Collect 10 Ledger Fragments' },
-    { id: 'fragAll',     name: 'Archivist',       desc: 'Collect all 20 Ledger Fragments' },
-    { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)' },
-    { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)' },
-    { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)' },
-  ];
+  // MED-2 (FlowAudit 2026-08-11): this renderer used to hand-roll its own
+  // 17-item list while main.js's runtime set had 18 — Ledger Complete was
+  // unlockable but never shown, and the count capped at 17/17. One list now:
+  // data/achievements.js.
   document.querySelector('.achievement-count').textContent = `${unlocked.length} / ${ACHIEVEMENTS.length}`;
   let html = '';
   for (const a of ACHIEVEMENTS) {
     const isUnlocked = unlocked.includes(a.id);
     html += `<div class="achievement-item ${isUnlocked ? 'unlocked' : 'locked'}">`;
-    html += `<div class="achievement-icon">${isUnlocked ? '🏆' : '○'}</div>`;
+    html += `<div class="achievement-icon">${isUnlocked ? '★' : '○'}</div>`;
     html += `<div class="achievement-info">`;
     html += `<div class="achievement-name">${a.name}</div>`;
     html += `<div class="achievement-desc">${isUnlocked ? a.desc : '???'}</div>`;
@@ -303,13 +372,38 @@ export function renderExchange() {
     html += `<div><div class="codex-title">${item.name} — ${item.price} DIGITS</div>`;
     html += `<div class="codex-text">${item.desc}</div></div>`;
     if (owned) {
-      html += `<span style="font-size:11px;letter-spacing:2px;color:#887755;font-style:italic;white-space:nowrap;">OWNED</span>`;
+      if (item.id === 'epitaph') {
+        // sweep-flows 2026-08-11: the shop promises "Set a custom game-over
+        // line" but the purchase granted only a hardcoded default with no
+        // way to type one — owned epitaph rows now render an inline input
+        // persisted live to nz_epitaph (guarded).
+        // (GoUI 2026-08-11): the purchase stores DEFAULT_EPITAPH as the
+        // stored value; a value still equal to it means "bought but never
+        // customized" — start the input blank so typing REPLACES instead of
+        // appending to the default sentence.
+        const current = _safeGet('nz_epitaph') || '';
+        const inputValue = current !== DEFAULT_EPITAPH ? current : '';
+        html += `<span style="display:flex;align-items:center;gap:8px;white-space:nowrap;">
+          <input id="epitaph-input" type="text" maxlength="120" value="${inputValue.replace(/"/g, '&quot;').replace(/</g, '&lt;')}"
+            style="width:220px;padding:4px 8px;border:1px solid #ccc;font:13px 'Times New Roman',serif;color:#333;background:#fff;"
+            placeholder="your line, serif." aria-label="Custom epitaph text" />
+          <span style="font-size:11px;letter-spacing:2px;color:#887755;font-style:italic;">OWNED</span>
+        </span>`;
+      } else {
+        html += `<span style="font-size:11px;letter-spacing:2px;color:#887755;font-style:italic;white-space:nowrap;">OWNED</span>`;
+      }
     } else {
       html += `<button class="buy-btn codex-btn" data-item="${item.id}" style="margin:0;white-space:nowrap;" ${affordable ? '' : 'disabled'}>BUY</button>`;
     }
     html += `</div>`;
   }
   list.innerHTML = html;
+  const epitaphInput = document.getElementById('epitaph-input');
+  if (epitaphInput) {
+    epitaphInput.addEventListener('input', () => {
+      _safeSet('nz_epitaph', epitaphInput.value);
+    });
+  }
   list.querySelectorAll('.buy-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const item = SHOP_ITEMS.find(i => i.id === btn.dataset.item);
@@ -544,8 +638,15 @@ export function renderCharacterSelect() {
     html += `<div class="char-card ${unlocked ? '' : 'locked'} ${selected ? 'selected' : ''}" data-char="${id}">`;
     html += `<div class="char-card-symbol">${ch.symbol}</div>`;
     html += `<div class="char-card-name">${ch.name}</div>`;
+    // (GoCharSel 2026-08-11) stat strip: the picker should surface the
+    // starting value and absorb multiplier each digit brings, not hide them
+    // in the flavor text. Absorb renders ×1 (or ×0.6 etc.); a non-default
+    // maxHp (Infinity 80 / Phi 70) is appended so HP trades are visible.
+    const statParts = [`VALUE ${ch.startValue ?? 0}`, `ABSORB \u00d7${ch.absorbMult ?? 1}`];
+    if (ch.maxHp) statParts.push(`HP ${ch.maxHp}`);
+    html += `<div class="char-card-stat">${statParts.join(' \u00b7 ')}</div>`;
     html += `<div class="char-card-desc">${ch.desc}</div>`;
-    if (!unlocked) html += `<div class="char-card-unlock">🔒 ${unlockText}</div>`;
+    if (!unlocked) html += `<div class="char-card-unlock">⊘ ${unlockText}</div>`;
     html += `</div>`;
   }
   container.innerHTML = html;
@@ -578,6 +679,32 @@ export function hideBossNameplate() {
   el.classList.add('hidden');
 }
 
+// 2026-08-11 (presentation audit): lastHitSource carries internal enemy ids
+// ("kMelee", "binaryGrid") that read like dev strings in the case-file
+// epitaph. Surface the ledger's own names; unknown ids degrade to a prettified
+// fallback so the line never shows raw camelCase.
+const DEATH_SOURCE_NAMES = {
+  kMelee: 'a blade', kRanged: 'a shot', normal: 'a number', fast: 'a quick number',
+  tank: 'a heavy number', shooter: 'a marksman', splitter: 'a split number',
+  fraction: 'a fraction', negative: 'a negative', imaginary: 'an imaginary',
+  prime: 'a prime', exponent: 'a power', elite: 'an elite', bomber: 'a bomber',
+  explosive: 'an explosive', voidcaller: 'a voidcaller', factorial: 'a factorial',
+  amicable: 'an amicable pair', radix: 'a radix', lim: 'a limit', phi: 'φ',
+  pi: 'π', canceller: 'a canceller', summation: 'a summation', inverse: 'an inverse',
+  denominator: 'a denominator', mirror: 'a mirror', modulus: 'a modulus',
+  matrix: 'a matrix', zero: 'a zero', epsilon: 'ε', vector: 'a vector',
+  plotter: 'a plotter', tangent: 'a tangent', ghost: 'a ghost', clone: 'a clone',
+  boss: 'the boss', pillar: 'the pillar', binaryGrid: 'the binary grid',
+  shardField: 'the shard field', arena: 'the arena',
+};
+function deathSourceName(id) {
+  if (DEATH_SOURCE_NAMES[id]) return DEATH_SOURCE_NAMES[id];
+  return String(id)
+    .replace(/^k/, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase();
+}
+
 export function showEpilogue(isWin = false) {
   const p = state.player;
   if (!p) return;
@@ -597,14 +724,12 @@ export function showEpilogue(isWin = false) {
   document.getElementById('final-wave').textContent = String(state.wave);
   document.getElementById('high-score').textContent = String(state.highScore);
 
-  document.getElementById('final-build').textContent = '—';
-
   const epIdx = Math.min(Math.floor(state.wave / 5), 5);
   let epilogueLine = EPILOGUE_LINES[epIdx] || '...the counting resumes elsewhere.';
   // 2026-08-07 (game-improvement): death-cause feedback — the ledger records
   // what ended the count. Win runs keep the pure epilogue line.
   if (!isWin && state.lastHitSource) {
-    epilogueLine += `\n\nSlain by ${state.lastHitSource}.`;
+    epilogueLine += `\n\nSlain by ${deathSourceName(state.lastHitSource)}.`;
   }
   document.getElementById('epilogue-text').textContent = epilogueLine;
 
@@ -620,10 +745,11 @@ export function showEpilogue(isWin = false) {
 
   // W4: digits earned line — main.js (Task E) computes the run's digits via
   // computeDigits and sets state.digitsEarned BEFORE calling showEpilogue
-  // (fallback: the total balance on state.digits if unset).
+  // (fallback: the total balance on state.digits while digitsEarned is still
+  // null — the state.js default; HIGH-2 comment).
   const digitsEl = document.getElementById('epilogue-digits');
   if (digitsEl) {
-    const earned = Number.isFinite(state.digitsEarned) ? state.digitsEarned : state.digits;
+    const earned = state.digitsEarned != null ? state.digitsEarned : state.digits;
     digitsEl.textContent = `+${earned || 0} DIGITS`;
   }
 
@@ -641,20 +767,3 @@ export function showEpilogue(isWin = false) {
 
   document.getElementById('game-over').classList.remove('hidden');
 }
-
-// ── Pause menu: RESTART RUN / QUIT TO MENU (2026-08-07) ──
-// Buttons live in index.html (#btn-restart, #btn-quit). main.js owns the
-// Escape/P pause toggle and the RESUME wiring; ui.js cannot import main.js
-// (main.js imports ui.js — that would be circular), and there is no existing
-// restart/quit helper in ui.js to reuse, so both buttons hard-reload the
-// page: location.reload() is the simplest reliable restart / quit-to-menu
-// (the page boots to the title screen and main.js re-inits state/audio on
-// load). game.js loads after the DOM is parsed (script tag at the end of
-// <body>), so module-load wiring is safe; the getElementById guards keep
-// this a no-op in test environments (happy-dom) without the buttons.
-(function wirePauseMenuButtons() {
-  const restartBtn = document.getElementById('btn-restart');
-  const quitBtn = document.getElementById('btn-quit');
-  if (restartBtn) restartBtn.addEventListener('click', () => { location.reload(); });
-  if (quitBtn) quitBtn.addEventListener('click', () => { location.reload(); });
-})();

@@ -20,6 +20,7 @@ const ORDER = [
   'data/keys.js',
   'data/shop.js',
   'data/theorems.js',
+  'data/achievements.js',
   'js/effects.js',
   'js/operator-projectiles.js',
   'js/hazards.js',

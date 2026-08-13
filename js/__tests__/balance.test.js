@@ -70,14 +70,21 @@ describe('wave-based HP scaling (was kills-based 1.15^(kills/10))', () => {
     expect(getHpMult()).toBeCloseTo(1 + 0.12 * 225, 5);
   });
 
-  it('caps at 100 (no endless growth)', () => {
-    state.wave = 29; // 1 + 0.12*29^2 = 101.92
+  it('caps at 100 until wave 29, then keeps scaling into endless (2026-08-11)', () => {
+    state.wave = 29; // 1 + 0.12*29^2 = 101.92 → capped 100
     expect(getHpMult()).toBe(100);
+    // Past the old cap the mult grows at ×1.03 per wave (design audit: the
+    // flat cap made endless waves flatten in HP while player value
+    // snowballed — endless got EASIER).
     state.wave = 40;
-    expect(getHpMult()).toBe(100);
-    const maxHp = new Enemy(10, 0, 0, 'normal').maxHp;
+    expect(getHpMult()).toBeCloseTo(100 * Math.pow(1.03, 11), 6);
+    const hp40 = new Enemy(10, 0, 0, 'normal').maxHp;
     state.wave = 50;
-    expect(new Enemy(10, 0, 0, 'normal').maxHp).toBe(maxHp);
+    const hp50 = new Enemy(10, 0, 0, 'normal').maxHp;
+    expect(hp50).toBeGreaterThan(hp40);
+    // …but only past wave 29: the validated 1+0.12·wave² curve is intact.
+    state.wave = 15;
+    expect(getHpMult()).toBeCloseTo(1 + 0.12 * 225, 5);
   });
 });
 

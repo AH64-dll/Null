@@ -52,10 +52,12 @@ an input file is missing or any `import`/`export` survives stripping.
   (mouse3, mouse2 fallback: 180°/180°/360° arcs, finisher knockback),
   dash with perfect-dodge counter window (SHIFT), jump (SPACE), buffs.
 - **Progression:** absorb enemies to grow value; wave-based scaling
-  (`min(1 + 0.12·wave², 100)` HP × `…^0.4` damage on non-fodder) — flat
-  2-5 hit time-to-kill at every wave, no kills feedback loop. Elite spawns
-  on tier % 3 (kills/10) with 50% chance from wave 5. Rest between waves
-  (2s), flavor text by value.
+  (`min(1 + 0.12·wave², 100)` HP through wave 29, then `×1.03^(wave−29)`
+  growth into endless — 2026-08-11 audit: the old flat cap made endless get
+  EASIER; enemy damage × `…^0.4`, capped per hit at 60% of player max HP so
+  no single hit one-shots) — flat 2-5 hit time-to-kill at every wave, no
+  kills feedback loop. Elite spawns on tier % 3 (kills/10) with 50% chance
+  from wave 5. Rest between waves (2s), flavor text by value.
 - **Waves:** enemies per wave scale up; the original five bosses cover waves 5–25, endless bosses rotate through eight identities at waves 30–65, and the cycle repeats. W8 adds seven event compositions: LIMIT WAVE, ZERO HOUR, GOLDEN RATIO, MIRROR DIMENSION, TRANSCENDENTAL DRIFT, INVERSE SUMMER, and THE LEDGER. Modes: normal (ends at the wave-25 epilogue), endless (Continue Endless past wave 25), daily (seeded RNG), gauntlet, and weekly. Death and the wave-25 win both show the epilogue with restart.
 - **Meta:** 20 ledger fragments, achievements, a 37-entry bestiary, the Exchange, Theorems, local leaderboards, and a 13-character roster unlocked by wave/fragments.
 

@@ -14,6 +14,21 @@ export { getHpMult };
 // Explosives only arm their fuse once the player is this close (or attacks them).
 const EXPLOSIVE_AGGRO = 360;
 
+// W3 n! Factorial snowball bounds (2026-08-11, user: "the unkillable enemies
+// still exist"): the ×N! value growth is unbounded — measured via the real
+// spawner, a factorial left alive 15s/20s/30s reaches hp 248k/10.4M/82B
+// (refilling to full every 2.5s) and is literally unkillable, and its kill
+// payout would add tens of millions of maxHp to the player. The snowball
+// identity stays ("kill it fast"), but two bounds keep it a threat instead
+// of a softlock:
+//   - FACTORIAL_VALUE_CAP: value plateaus here, so the kill payout can't
+//     break the run economy (2000 ≈ a high-wave standard kill).
+//   - FACTORIAL_HP_CAP: maxHp plateaus at this × the spawn maxHp, so a
+//     snowballed factorial is ~4× a standard's tankiness — hard, never
+//     impossible.
+const FACTORIAL_VALUE_CAP = 2000;
+const FACTORIAL_HP_CAP = 4;
+
 // W8 modulus |x| (Task B): sword-family hits roll a 30% chance to reflect
 // 30% of the hit back at the player. Source-gated on 'melee' since 2026-08-07
 // (pistol shots no longer reflect — see the damage-time gate below). The
@@ -108,6 +123,9 @@ export class Enemy {
       this.factorialTimer = def.growthInterval;
       this.factTicks = 0;
       this.factRingAngle = 0;
+      // Snowball cap anchor (baseMaxHp assigned after the constructor's ×3
+      // pool line — see below): growth HP plateaus at FACTORIAL_HP_CAP × the
+      // constructor maxHp (wave-scaled).
     } else if (this.type === 'amicable') {
       // 220/284 pair contract (Task B fills pairPartner + pairId at spawn):
       // - pairPartner: the other live member (null once griefed/dead).
@@ -262,6 +280,10 @@ export class Enemy {
     // Triple HP
     this.hp = Math.floor(this.hp * 3);
     this.maxHp = this.hp;
+    // n! Factorial snowball anchor: the wave-scaled constructor maxHp. The
+    // growth tick caps maxHp at FACTORIAL_HP_CAP × this (2026-08-11 — the
+    // unbounded ×N! snowball was unkillable at 15s+ of neglect).
+    if (this.type === 'factorial') this.baseMaxHp = this.maxHp;
     // W8 zero (Task B): HP is forced to 1 no matter the wave inflation, and
     // the drift is a fraction of the def speed — inert and barely mobile.
     if (this.type === 'zero') {
@@ -404,7 +426,20 @@ export class Enemy {
       }
     }
     if (this.type === 'radix') {
-      dmg = Math.max(1, Math.floor(Math.sqrt(dmg)));
+      // W3 √ Radix: per-hit shaping — max(1, floor(√dmg)): one big hit is
+      // wasted, many small hits win. Kill-time scaling bug (2026-08-11, user:
+      // "the unkillable enemy glitch is back"): the sqrt compression is fixed
+      // while maxHp scales linearly — measured via the real spawner, a radix
+      // at wave 14/18/22/26 needs 169/263/389/541 taps to die (1623hp / 3 per
+      // tap), and 6008 taps at value 2000. Real hits (≥10) now floor at
+      // maxHp×0.06: a radix dies in ≤17 hits at EVERY scale, the identity
+      // holds (√ still compresses big hits below the floor — small-hit spam
+      // is the efficient counter), and micro-hits (<10) keep the raw √ shape.
+      if (dmg >= 10) {
+        dmg = Math.max(Math.floor(Math.sqrt(dmg)), Math.floor(this.maxHp * 0.06));
+      } else {
+        dmg = Math.max(1, Math.floor(Math.sqrt(dmg)));
+      }
     }
     if (this.type === 'lim') {
       this.limShots = 0;
@@ -718,7 +753,15 @@ export class Enemy {
       this._cancelValue = cancelValue;
     }
 
-    if (this.anomaly === 'recursive') {
+    if (this.anomaly === 'recursive' && this.value > 1) {
+      // Recursion bottoms out at value 1 (2026-08-11, user: "the number-one
+      // enemy does not die — it splits into another number one"). The copy
+      // formula max(1, floor(value × 0.3)) has a FIXED POINT at value 1:
+      // with the Recursion theorem active every enemy carries the anomaly,
+      // so a value-1 kill spawned another value-1 forever — measured chain:
+      // 64 → 19 → 5 → 1 → 1 → 1 → … (22 value-1 members in 25 generations,
+      // unbounded). No copy below value 1: the chain descends to the
+      // terminal "1" (the natural base case) and the kill actually lands.
       const copyVal = Math.max(1, Math.floor(this.value * 0.3));
       const e = new Enemy(copyVal, this.x + rand(-15, 15), this.y + rand(-15, 15), this.origType);
       e.size *= 0.65;
@@ -766,7 +809,7 @@ export class Enemy {
     // value (flag computed at the top of die()).
     if (this._matrixDeterminant) absorbed = Math.floor(absorbed * 3);
     playerRef.value += absorbed;
-    playerRef.maxHp += absorbed * 0.1;
+    playerRef.maxHp += absorbed * 0.12;
     if (playerRef.lifestealPct > 0) {
       playerRef.hp = Math.min(playerRef.maxHp, playerRef.hp + playerRef.maxHp * playerRef.lifestealPct);
     }
@@ -1133,7 +1176,10 @@ export class Enemy {
       if (this.factorialTimer <= 0) {
         this.factorialTimer = 2.5;
         this.factTicks++;
-        this.value *= this.factorialTick;
+        // Value plateaus at FACTORIAL_VALUE_CAP (the ×1,×2,×3,×4 pin holds
+        // below it) and maxHp plateaus at FACTORIAL_HP_CAP × the spawn
+        // maxHp — see the constants above for the unkillable-snowball fix.
+        this.value = Math.min(this.value * this.factorialTick, FACTORIAL_VALUE_CAP);
         this.factorialTick++;
         this.size *= 1.15;
         this.speed = Math.min(this.speed * 1.03, this.baseSpeed * 1.6);
@@ -1143,7 +1189,7 @@ export class Enemy {
           nhp = Math.floor(nhp * getHpMult());
           if (this.anomaly) nhp = Math.floor(nhp * 1.3);
         }
-        this.maxHp = Math.floor(nhp * 3);
+        this.maxHp = Math.min(Math.floor(nhp * 3), this.baseMaxHp * FACTORIAL_HP_CAP);
         this.hp = this.maxHp;
         state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `${this.factTicks}!`, '#888', 0.8, null, 14));
       }

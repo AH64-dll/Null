@@ -6,6 +6,13 @@ import { W, H } from './canvas.js';
 let kickX = 0;
 let kickY = 0;
 
+// Deterministic shake phase (2026-08-11): screen shake used Math.random for
+// its per-frame offsets, which silently broke seeded-run determinism ("never
+// add rng to gameplay paths" — the canary guard in qa-regression.test.js).
+// Two incommensurate sines sampled from a module-local clock give the same
+// jittery feel with byte-identical seeded runs.
+let shakeTime = 0;
+
 export const Camera = {
   // Push the camera in `angle` direction by `amount` px (decays over ~0.1s).
   kick(amount, angle = 0) {
@@ -31,8 +38,16 @@ export const Camera = {
       return;
     }
     if (state.screenShake > 0) {
-      state.screenShakeX = (Math.random() - 0.5) * state.screenShake * 2;
-      state.screenShakeY = (Math.random() - 0.5) * state.screenShake * 2;
+      shakeTime += dt;
+      // pseudo-noise: two incommensurate sinusoids per axis — (0.5a+0.5b)
+      // spans [-1,1], so × shake reproduces the old uniform random envelope
+      // [-shake, +shake] (the first draft kept a *2 from the old formula and
+      // rendered up to 2× stronger than documented — critic QACritic
+      // 2026-08-11).
+      const a1 = Math.sin(shakeTime * 47.3), a2 = Math.sin(shakeTime * 31.7 + 1.3);
+      const b1 = Math.cos(shakeTime * 41.9), b2 = Math.cos(shakeTime * 27.3 + 0.7);
+      state.screenShakeX = (a1 * 0.5 + a2 * 0.5) * state.screenShake;
+      state.screenShakeY = (b1 * 0.5 + b2 * 0.5) * state.screenShake;
       state.screenShake *= Math.pow(0.85, dt * 60);
       if (state.screenShake < 0.1) state.screenShake = 0;
     } else {

@@ -524,7 +524,7 @@ describe('natural HP regen', () => {
     const p = new Player('0');
     p.hp = 50;
     for (let i = 0; i < 60; i++) p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(50 + 1.2, 6);
+    expect(p.hp).toBeCloseTo(50 + (KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE) * 60, 6);
   });
 
   it('60fps and 120fps heal the same over equal time', () => {
@@ -545,7 +545,7 @@ describe('natural HP regen', () => {
     expect(p.hp).toBe(50);
     state.hitstop = 0;
     p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(50 + KatanaPlayer.REGEN, 6);
+    expect(p.hp).toBeCloseTo(50 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 6);
   });
 
   it('does not tick during counter slow-mo', () => {
@@ -564,7 +564,7 @@ describe('natural HP regen', () => {
     expect(p.hp).toBe(50);
     state.permanentShrink = false;
     p.update(1 / 60);
-    expect(p.hp).toBeCloseTo(50 + KatanaPlayer.REGEN, 6);
+    expect(p.hp).toBeCloseTo(50 + KatanaPlayer.REGEN + p.maxHp * KatanaPlayer.REGEN_SLOPE, 6);
   });
 });
 

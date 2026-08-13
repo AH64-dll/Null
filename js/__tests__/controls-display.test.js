@@ -41,6 +41,11 @@ describe('controls column shows LIVE key bindings', () => {
     expect(keyLabel(['shift'])).toBe('SHIFT');
     expect(keyLabel(['q'])).toBe('Q');
     expect(keyLabel(['arrowright'])).toBe('RIGHT');
+    // sweep matrix 2026-08-11: rebinding to an unmapped physical code must
+    // show its LETTER, not raw 'KEYX' (the pre-fix controls column read
+    // 'KEYX A S D' after a W->X rebind).
+    expect(keyLabel(['keyx'])).toBe('X');
+    expect(keyLabel(['keyp'])).toBe('P');
     expect(keyLabel([])).toBe('');
   });
 });

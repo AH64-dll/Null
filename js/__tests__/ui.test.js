@@ -6,6 +6,7 @@ import { state } from '../state.js';
 import { Player } from '../player.js';
 import { showBossNameplate, hideBossNameplate, updateHUD, renderCodex, renderAchievements, renderCharacterSelect, showEpilogue, renderExchange, renderBestiary, renderLeaderboard, renderTheoremSelect, updateDailyLine } from '../ui.js';
 import { getMasterVolume } from '../audio.js';
+import { CHARACTERS } from '../../data/characters.js';
 import '../main.js';
 
 function fireClick(el) {
@@ -152,34 +153,39 @@ describe('B8: key-capture listener leak', () => {
   });
 });
 
-describe('Dodge slow-mo: grayscale world pass', () => {
-  it('wraps the world draw with a grayscale filter set/reset in gameLoop', () => {
+describe('Dodge slow-mo: cheap CRT overlay (no canvas filter)', () => {
+  it('never sets a ctx.filter — the world pass stays filter-free', () => {
     const src = mainSource;
-    const grayscaleIdx = src.indexOf("ctx.filter = 'grayscale(1)'");
     const drawIdx = src.indexOf('    draw();');
-    const noneIdx = src.indexOf("ctx.filter = 'none'");
+    expect(src.indexOf('ctx.filter = ')).toBe(-1);
+    // the overlay gate wraps the tint + scanline loop in the screen pass
+    const gateIdx = src.indexOf('!state.accessibilityMode && state.perfectDodgeTimeDilation > 0');
+    const blueIdx = src.indexOf('rgba(80, 140, 255, 0.06)');
     const flashIdx = src.indexOf('rgba(255,255,255,${state.flashAlpha})');
-
-    expect(grayscaleIdx).toBeGreaterThan(-1);
-    expect(grayscaleIdx).toBeLessThan(drawIdx);
-    expect(drawIdx).toBeLessThan(noneIdx);
-    expect(noneIdx).toBeLessThan(flashIdx);
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(blueIdx).toBeGreaterThan(gateIdx);
+    expect(drawIdx).toBeLessThan(blueIdx);
+    expect(blueIdx).toBeGreaterThan(flashIdx);
+    expect(src).toContain('ctx.fillRect(0, y, W, 2)');
   });
 
-  it('gameLoop applies grayscale while dilation is active and restores the filter after the world pass', async () => {
+  it('gameLoop draws the blue-tint + scanlines while dilation is active and never touches ctx.filter', async () => {
     const originalGetContext = HTMLCanvasElement.prototype.getContext;
     const originalRaf = window.requestAnimationFrame;
     const filterHistory = [];
-    let filterVal = 'none';
+    const fillStyles = [];
+    let fillRectCalls = 0;
     const fakeCtx = {
-      get filter() { return filterVal; },
-      set filter(v) { filterVal = v; filterHistory.push(v); },
-      fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
+      get filter() { return 'none'; },
+      set filter(v) { filterHistory.push(v); },
+      set fillStyle(v) { fillStyles.push(v); },
+      get fillStyle() { return ''; },
+      strokeStyle: '', lineWidth: 1, globalAlpha: 1,
       font: '', textAlign: 'left', textBaseline: 'alphabetic',
       shadowBlur: 0, shadowColor: '', setLineDash() {},
       save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
       beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
-      fillRect() {}, arc() {}, closePath() {}, fill() {},
+      fillRect() { fillRectCalls++; }, arc() {}, closePath() {}, fill() {},
       fillText() {}, strokeText() {},
       createRadialGradient() { return { addColorStop() {} }; },
     };
@@ -196,9 +202,11 @@ describe('Dodge slow-mo: grayscale world pass', () => {
       freshState.perfectDodgeTimeDilation = 0.4;
       rafCallback(16);
 
-      expect(fakeCtx.filter).toBe('none');
-      expect(filterHistory[0]).toBe('grayscale(1)');
-      expect(filterHistory[filterHistory.length - 1]).toBe('none');
+      // the filter is never written; the overlay tints + scanlines the frame
+      expect(filterHistory).toHaveLength(0);
+      expect(fillStyles).toContain('rgba(80, 140, 255, 0.06)');
+      expect(fillStyles).toContain('rgba(0, 0, 0, 0.12)');
+      expect(fillRectCalls).toBeGreaterThan(100); // H/4 scanline rects
     } finally {
       window.requestAnimationFrame = originalRaf;
       HTMLCanvasElement.prototype.getContext = originalGetContext;
@@ -218,7 +226,8 @@ describe('D4: in-run HUD ledger strip', () => {
     state.score = 1234;
     state.kills = 42;
     updateHUD();
-    expect(document.getElementById('hud-wave').textContent).toBe('WAVE 7');
+    // normal mode shows the campaign goal: WAVE N/25 (design audit 2026-08-11)
+    expect(document.getElementById('hud-wave').textContent).toBe('WAVE 7/25');
     expect(document.getElementById('hud-score').textContent).toBe('1234');
     expect(document.getElementById('hud-kills').textContent).toBe('42');
   });
@@ -228,15 +237,34 @@ describe('D4: in-run HUD ledger strip', () => {
     state.score = 5;
     state.kills = 1;
     updateHUD();
-    expect(document.getElementById('hud-wave').textContent).toBe('WAVE 1');
+    expect(document.getElementById('hud-wave').textContent).toBe('WAVE 1/25');
 
     state.wave = 2;
     state.score = 500;
     state.kills = 25;
     updateHUD();
-    expect(document.getElementById('hud-wave').textContent).toBe('WAVE 2');
+    expect(document.getElementById('hud-wave').textContent).toBe('WAVE 2/25');
     expect(document.getElementById('hud-score').textContent).toBe('500');
     expect(document.getElementById('hud-kills').textContent).toBe('25');
+  });
+
+  it('campaign /25 suffix mirrors the win-at-25 gate across modes (GoUI 2026-08-11)', () => {
+    // main.js wins at wave 25 for every mode except endless/gauntlet; the
+    // HUD goal display must match, or daily/weekly players never learn the
+    // finish line exists (Judge challenge 3).
+    for (const mode of ['normal', 'daily', 'weekly']) {
+      state.gameMode = mode;
+      state.wave = 5;
+      updateHUD();
+      expect(document.getElementById('hud-wave').textContent).toBe('WAVE 5/25');
+    }
+    for (const mode of ['endless', 'gauntlet']) {
+      state.gameMode = mode;
+      state.wave = 5;
+      updateHUD();
+      expect(document.getElementById('hud-wave').textContent).toBe('WAVE 5');
+    }
+    state.gameMode = 'normal';
   });
 
   it('volume slider mirrors the master volume and applies changes', () => {
@@ -291,6 +319,62 @@ describe('W5: best endless wave display', () => {
   });
 });
 
+// ── Character picker cards (GoCharSel 2026-08-11) ──
+// The user complaint "char-select looks bad" was mostly layout (clipping —
+// CSS), but the card content contract is worth pinning: one card per digit
+// with glyph, name, stat strip and desc; the stat strip is the new
+// "starting value / absorb" readout. Pure jsdom — no layout assertions.
+describe('character picker cards', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    state.bestWave = 0;
+    state.selectedChar = '0';
+  });
+
+  it('renders one card per character, each with glyph/name/stat/desc', () => {
+    renderCharacterSelect();
+    const cards = document.querySelectorAll('#character-cards .char-card');
+    expect(cards.length).toBe(Object.keys(CHARACTERS).length);
+    cards.forEach(card => {
+      expect(card.querySelector('.char-card-symbol')).toBeTruthy();
+      expect(card.querySelector('.char-card-name')).toBeTruthy();
+      expect(card.querySelector('.char-card-stat')).toBeTruthy();
+      expect(card.querySelector('.char-card-desc')).toBeTruthy();
+      expect(card.dataset.char).toBeTruthy();
+    });
+  });
+
+  it('stat strip surfaces starting value and absorb multiplier', () => {
+    renderCharacterSelect();
+    const one = document.querySelector('.char-card[data-char="1"]');
+    expect(one.querySelector('.char-card-stat').textContent).toBe('VALUE 10 · ABSORB ×0.5');
+    const zero = document.querySelector('.char-card[data-char="0"]');
+    expect(zero.querySelector('.char-card-stat').textContent).toBe('VALUE 0 · ABSORB ×1');
+    const phi = document.querySelector('.char-card[data-char="phi"]');
+    expect(phi.querySelector('.char-card-stat').textContent).toContain('HP 70');
+  });
+
+  it('locked cards show the unlock requirement and cannot be selected', () => {
+    renderCharacterSelect();
+    const one = document.querySelector('.char-card[data-char="1"]');
+    expect(one.classList.contains('locked')).toBe(true);
+    expect(one.querySelector('.char-card-unlock').textContent).toContain('Reach wave 5');
+    one.click();
+    expect(state.selectedChar).toBe('0');
+  });
+
+  it('clicking an unlocked card moves .selected and updates state', () => {
+    state.bestWave = 5; // unlocks '1' (wave5 gate)
+    renderCharacterSelect();
+    const one = document.querySelector('.char-card[data-char="1"]');
+    one.click();
+    expect(state.selectedChar).toBe('1');
+    const fresh = document.querySelector('.char-card[data-char="1"]');
+    expect(fresh.classList.contains('selected')).toBe(true);
+    expect(document.querySelector('.char-card[data-char="0"]').classList.contains('selected')).toBe(false);
+  });
+});
+
 describe('localStorage failures fall back gracefully', () => {
   let origGet;
   let origSet;
@@ -314,7 +398,9 @@ describe('localStorage failures fall back gracefully', () => {
   it('renderAchievements falls back to empty when getItem throws', () => {
     window.localStorage.getItem = () => { throw new Error('denied'); };
     expect(() => renderAchievements()).not.toThrow();
-    expect(document.querySelector('.achievement-count').textContent).toBe('0 / 17');
+    // MED-2 (FlowAudit 2026-08-11): the unlockable set is 18 — ui.js hand-
+    // rolled a 17-item copy that hid ledgerComplete behind a fake 17/17 cap.
+    expect(document.querySelector('.achievement-count').textContent).toBe('0 / 18');
   });
 
   it('renderCharacterSelect survives getItem throwing (allFragments unlock check)', () => {
@@ -470,6 +556,27 @@ describe('W4: THE EXCHANGE', () => {
       .map(b => b.dataset.item);
     expect(buttons).not.toContain('pocketTheorem');
     expect(document.getElementById('exchange-list').textContent).toContain('OWNED');
+  });
+
+  it('epitaph input starts blank on a fresh purchase (typing replaces the default)', () => {
+    // (GoUI 2026-08-11) the purchase grants DEFAULT_EPITAPH as the stored
+    // value; the input must not pre-fill with it, or typing appends to the
+    // default sentence ("my line.you were filed. the case remains open.").
+    state.digits = 25;
+    renderExchange();
+    const buy = [...document.querySelectorAll('#exchange-list .buy-btn')]
+      .find(b => b.dataset.item === 'epitaph');
+    clickCard(buy);
+    const input = document.getElementById('epitaph-input');
+    expect(input).toBeTruthy();
+    expect(input.value).toBe('');
+    // typing replaces the default and persists
+    input.value = 'the ink ran out.';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(window.localStorage.getItem('nz_epitaph')).toBe('the ink ran out.');
+    // a genuinely customized value round-trips through re-render
+    renderExchange();
+    expect(document.getElementById('epitaph-input').value).toBe('the ink ran out.');
   });
 
   it('survives localStorage getItem throwing (privacy mode)', () => {

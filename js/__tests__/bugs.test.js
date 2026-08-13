@@ -185,22 +185,24 @@ describe('B8: flash renders above the background (screen pass)', () => {
   });
 });
 
-describe('Dodge slow-mo: black & white world, no radial webs', () => {
+describe('Dodge slow-mo: CRT overlay, no canvas filter', () => {
   it('removes the cream tint and radial web lines from the screen pass', () => {
     const src = mainSource;
     expect(src).not.toContain('rgba(245, 240, 230');
     expect(src).not.toContain('i < 24');
   });
 
-  it('applies a grayscale canvas filter to the world draw during dilation', () => {
+  it('never applies a canvas filter during dilation — the tint+scanline overlay is the slow-mo pass', () => {
     const src = mainSource;
-    const grayscaleIdx = src.indexOf("ctx.filter = 'grayscale(1)'");
-    const drawIdx = src.indexOf('    draw();');
-    const noneIdx = src.indexOf("ctx.filter = 'none'");
-    expect(grayscaleIdx).toBeGreaterThan(-1);
-    expect(grayscaleIdx).toBeLessThan(drawIdx);
-    expect(drawIdx).toBeLessThan(noneIdx);
-    expect(src.slice(0, grayscaleIdx)).toContain('state.perfectDodgeTimeDilation > 0');
+    // 2026-08-11 perf fix: the full-canvas ctx.filter grayscale pass measured
+    // 18–22× per-frame cost (312ms @DPR1, ~1.4s @DPR2 in software
+    // rendering). Contract: NO ctx.filter anywhere in the loop; the designed
+    // CRT tint + scanlines (≈0.5ms) carry the bullet-time look.
+    expect(src.indexOf('ctx.filter =')).toBe(-1);
+    const gateIdx = src.indexOf('state.perfectDodgeTimeDilation > 0');
+    const scanlineIdx = src.indexOf('ctx.fillRect(0, y, W, 2)');
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(scanlineIdx).toBeGreaterThan(gateIdx);
   });
 
   it('keeps a CRT scanline + blue-tint fallback in the screen pass', () => {

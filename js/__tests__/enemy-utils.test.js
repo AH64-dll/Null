@@ -21,7 +21,7 @@ describe('enemy-utils modifier fold-in (Task E modifiers.js)', () => {
   });
 
   it('getDamageMult is byte-identical with empty modifiers', () => {
-    expect(getDamageMult()).toBe(Math.pow(Math.min(1 + 0.12 * 1 * 1, 100), 0.4));
+    expect(getDamageMult()).toBe(Math.pow(Math.min(1 + 0.12 * 1 * 1, 100), 0.36));
   });
 
   it('hpMult modifiers multiply the capped wave base', () => {
@@ -31,13 +31,13 @@ describe('enemy-utils modifier fold-in (Task E modifiers.js)', () => {
 
   it('dmgMult modifiers multiply the damage mult', () => {
     state.modifiers = [{ id: 'spite', dmgMult: 1.5 }];
-    expect(getDamageMult()).toBe(Math.pow(Math.min(1 + 0.12 * 1 * 1, 100), 0.4) * 1.5);
+    expect(getDamageMult()).toBe(Math.pow(Math.min(1 + 0.12 * 1 * 1, 100), 0.36) * 1.5);
   });
 
   it('multiple modifiers multiply together', () => {
     state.modifiers = [{ id: 'a', hpMult: 1.5 }, { id: 'b', hpMult: 2, dmgMult: 3 }];
     expect(getHpMult()).toBe(Math.min(1 + 0.12 * 1 * 1, 100) * 3);
-    expect(getDamageMult()).toBe(Math.pow(Math.min(1 + 0.12 * 1 * 1, 100) * 3, 0.4) * 3);
+    expect(getDamageMult()).toBe(Math.pow(Math.min(1 + 0.12 * 1 * 1, 100) * 3, 0.36) * 3);
   });
 });
 

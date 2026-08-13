@@ -118,6 +118,12 @@ export class KatanaPlayer {
   static HURT_SHAKE = 2.5;
   static HURT_FLASH = 0.25;      // red vignette duration
   static REGEN = 0.02;           // HP per (dt*60) tick ≈ 1.2 HP/s @ 60Hz
+  static REGEN_SLOPE = 0.006;    // +0.6% of maxHp per second (balance study
+                                 // 2026-08-11): flat regen ≈ 0.2–0.5%/s of a
+                                 // late-game pool — irrelevant against 50–60%
+                                 // hits. Scaled term keeps early game ≈ HEAD
+                                 // (+0.5 HP/s @ 85) and makes later pools
+                                 // (300+) self-sustaining between waves.
   // ── Wave-7 characters (Task A: √2 Radical + π Pi) ──
   // √2 Radical (rootRamp): consecutive hits on the SAME enemy ramp the
   // damage ×ROOT_RAMP per hit, capped at ROOT_MAX_STACKS; hitting any other
@@ -656,7 +662,7 @@ export class KatanaPlayer {
     // slow-mo and while UNDEFINED BLEED is active (state.permanentShrink —
     // set by main.js Task E at wave ≥ 80, reset in initGame).
     if (this.hp < this.maxHp && state.hitstop <= 0 && state.perfectDodgeTimeDilation <= 0 && !state.permanentShrink) {
-      this.hp = Math.min(this.maxHp, this.hp + KatanaPlayer.REGEN * dt * 60);
+      this.hp = Math.min(this.maxHp, this.hp + (KatanaPlayer.REGEN + this.maxHp * KatanaPlayer.REGEN_SLOPE) * dt * 60);
     }
 
     // Aim toward mouse when not dashing; locked during a swing windup so the
@@ -912,7 +918,19 @@ export class KatanaPlayer {
         const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
         if (proj > 0 && proj < range) {
           const perp = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
-          if (perp < enemy.size * 0.6 + 6) hits.push({ enemy, proj });
+          // Hit corridor (GoCombat 2026-08-11): the tap (tier 1) corridor
+          // widened from 0.6·size+6 to 1.2·size+8 — the old ±21-24px
+          // needle forced a through-the-center aim at the 400-600px range
+          // where enemies live before converging, and organic tap fire
+          // landed ZERO hits in browser repro (user complaint: "enemies are
+          // not dying"). The tap is single-hit (hits.slice(0,1)), so this is
+          // pure aim forgiveness: DPS-per-hit, tier math, and the rng stream
+          // are untouched. CHARGED tiers (2+) keep the validated 0.6·size+6
+          // corridor — they PENETRATE every enemy on the line, so widening
+          // them would silently amplify swarm damage (a balance change the
+          // aim-feel fix must not ride on; Judge challenge 2026-08-11).
+          const corridor = tier === 1 ? enemy.size * 1.2 + 8 : enemy.size * 0.6 + 6;
+          if (perp < corridor) hits.push({ enemy, proj });
         }
       }
       hits.sort((a, b) => a.proj - b.proj);
@@ -1121,7 +1139,7 @@ export class KatanaPlayer {
   }
 
   _applySwingHit() {
-    const step = this.currentStep;
+    const step = this.currentStep || 1;
     const r = this.slashRadius;
     // π Pi (Task A): the sword is the fallback weapon — ×0.85 damage, and a
     // 20% step-lock: the swing locks up entirely (no damage, the combo does
@@ -1648,6 +1666,18 @@ export class KatanaPlayer {
   // ── Damage ────────────────────────────────────────────────────────────────
   takeDamage(dmg, source) {
     if (this.invincible > 0 || this.dashTimer > 0) return;
+    // Anti-one-shot guarantee (design audit 2026-08-11, re-tuned by the
+    // balance study 2026-08-11): flat max-HP pools (85-120, up to 180 on
+    // absorbing play) vs the validated damage curve — ≈80 max-roll bolt at
+    // wave 4, ≈130-150 bomber detonation at wave 3, boss charges up to 240 —
+    // meant a full-HP player could die to ONE hit before any regen/medkit
+    // economy mattered. No single hit ever exceeds 50% of max HP: burst
+    // combos still kill, i-frames still matter, but a full-HP player always
+    // survives two hits (50%+50% = 100% — the third hit is lethal), gets the
+    // hurt feedback, and has a reaction window. Hits that would kill from
+    // LOW HP are untouched (the clamp only rescues from-full), so death
+    // stays deadly.
+    dmg = Math.min(dmg, this.maxHp * 0.5);
     // 2026-08-07 (game-improvement): record what killed the player — the
     // death epilogue shows "Slain by <source>" (enemy type / projectile /
     // hazard / boss). Written BEFORE the lethal-branch guards so even
@@ -1695,6 +1725,49 @@ export class KatanaPlayer {
 
   // ── Draw (reuses old Player aesthetic: bold serif '0' glyph + primitives) ─
   draw() {
+    // Pistol charge feedback (art audit 2026-08-11): the headline W4 SQUARE
+    // charge mechanic had ZERO on-player feedback beyond the ×0.85 move
+    // speed — the ×1/×2/×4 tier only appeared on release as beam width.
+    // While charging, sweep an ink ring around the player: the arc fills with
+    // state.pistolCharge (0→1), tier ticks sit at the 0.3/0.6 thresholds and
+    // light up as they pass, and the ring turns gold past ×2. Cosmetic only,
+    // deterministic (no rng) — reads state, never writes it.
+    const charge = state.pistolCharge || 0;
+    if (charge > 0.02) {
+      const cr = this.size + 12 + charge * 10;
+      const startAngle = -Math.PI / 2;
+      const sweep = charge * Math.PI * 2;
+      ctx.save();
+      ctx.strokeStyle = charge >= 0.6 ? '#d4a017' : charge >= 0.3 ? '#b8953a' : 'rgba(20,20,20,0.65)';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, cr, startAngle, startAngle + sweep);
+      ctx.stroke();
+      // Tier ticks at 30% and 60% of the sweep — light up once reached.
+      for (const t of [0.3, 0.6]) {
+        const a = startAngle + t * Math.PI * 2;
+        const lit = charge >= t;
+        ctx.beginPath();
+        ctx.moveTo(this.x + Math.cos(a) * (cr - 5), this.y + Math.sin(a) * (cr - 5));
+        ctx.lineTo(this.x + Math.cos(a) * (cr + 4), this.y + Math.sin(a) * (cr + 4));
+        ctx.strokeStyle = lit ? (t === 0.6 ? '#d4a017' : '#b8953a') : 'rgba(20,20,20,0.35)';
+        ctx.lineWidth = lit ? 3 : 2;
+        ctx.stroke();
+      }
+      // Full-charge pulse: a second, softly expanding ring as an overcharge
+      // tell (charge is capped at 1.0 in main.js, so this reads "release!").
+      if (charge >= 1) {
+        ctx.globalAlpha = 0.35;
+        ctx.strokeStyle = '#d4a017';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, cr + 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // BLINK telegraph (2026-08-06): while the 0.10s visual cast plays, draw a
     // fading ghost '0' afterimage at the origin and a gray arrival ring at
     // the destination. Cosmetic only — the teleport already happened.

@@ -94,7 +94,8 @@ window.localStorage = {
 ['hud', 'player-info', 'hp-bar-container', 'hp-bar', 'value-bar-container', 'value-bar',
  'buff-indicators', 'operator-indicator', 'relic-tray',
  'player-value', 'wave-display', 'enemy-count', 'player-hp', 'score',
- 'final-score', 'final-value', 'final-kills', 'final-wave', 'final-build',
+ 'final-score', 'final-value', 'final-kills', 'final-wave',
+ 'hud-enemies-left',
  'high-score', 'epilogue-text', 'choice-header', 'choice-cards', 'best-wave-display',
  'character-cards', 'codex-entries', 'achievement-list',
  'daily-seed-display', 'achievements-viewer', 'character-select',
@@ -105,6 +106,10 @@ window.localStorage = {
   'close-keys-btn', 'reset-keys-btn',
   'hud-wave', 'hud-score', 'hud-kills',
   'volume-slider', 'continue-btn', 'restart-btn',
+  // Pause screen (QA audit 2026-08-11): RESUME / RESTART RUN / QUIT TO MENU
+  // wire through safeAddListener at main.js import time — the ids must exist
+  // in the test DOM so the handlers install (critic QACritic 2026-08-11).
+  'pause-screen', 'resume-btn', 'btn-restart', 'btn-quit',
   'start-btn', 'choose-char-btn', 'codex-btn', 'achievements-btn',
   // W4 (Task E): THE EXCHANGE / FILING CABINET / theorems / bestiary / epilogue
   'exchange-viewer', 'exchange-digits', 'exchange-list', 'exchange-close-btn',

@@ -33,7 +33,7 @@ const h = vi.hoisted(() => {
     restore() { if (this.__stack.length > 1) this.__stack.pop(); if (this.__nzDepth > 0) this.__nzDepth--; },
     translate(x, y) { this.top.tx += x; this.top.ty += y; },
     scale(x, y) { this.top.sx *= x; this.top.sy *= y; },
-    rotate() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, fillRect() {},
+    setTransform() {}, rotate() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, fillRect() {},
     moveTo() {}, lineTo() {}, setLineDash() {}, fillText() {}, strokeText() {},
     quadraticCurveTo() {},
     createRadialGradient: () => ({ addColorStop() {} }),
@@ -62,7 +62,7 @@ vi.mock('../utils.js', async (importOriginal) => {
   return { ...actual, rand: () => 0.5, randInt: () => 0 };
 });
 
-vi.mock('../canvas.js', () => ({ ctx: h.ctx, W: 1000, H: 700, flushCtxDepth: h.flushCtxDepth }));
+vi.mock('../canvas.js', () => ({ ctx: h.ctx, W: 1000, H: 700, DPR: 1, flushCtxDepth: h.flushCtxDepth }));
 
 vi.mock('../audio.js', async (importOriginal) => {
   const actual = await importOriginal();
@@ -212,6 +212,10 @@ describe('boss nameplate after split copies die', () => {
 
 describe('DOM id audit', () => {
   const htmlIds = new Set([...indexSource.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
+  // Ids created at runtime by render* functions (never present in
+  // index.html): epitaph-input is built inside renderExchange's OWNED row
+  // (sweep-flows 2026-08-11 custom-epitaph feature).
+  const DYNAMIC_IDS = new Set(['epitaph-input']);
   const jsFiles = Object.keys(sourceModules)
     .map(path => path.slice(3))
     .filter(f => !f.startsWith('game.') && !f.startsWith('__tests__'));
@@ -223,7 +227,7 @@ describe('DOM id audit', () => {
       const literalIds = [...src.matchAll(/getElementById\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1]);
       const selectorIds = [...src.matchAll(/querySelector\(\s*['"]#([^'"]+)['"]\s*\)/g)].map(m => m[1]);
       for (const id of [...literalIds, ...selectorIds]) {
-        if (!htmlIds.has(id)) missing.push(`${f}: "${id}"`);
+        if (!htmlIds.has(id) && !DYNAMIC_IDS.has(id)) missing.push(`${f}: "${id}"`);
       }
     }
     expect(missing).toEqual([]);
@@ -322,7 +326,7 @@ describe('W3 event banner integration (Task E state writes + Task D DOM renderer
 });
 
 describe('no Math.random in gameplay paths', () => {
-  const TARGETS = ['enemy.js', 'boss.js', 'wave.js', 'powerups.js', 'katana-player.js'];
+  const TARGETS = ['enemy.js', 'boss.js', 'wave.js', 'powerups.js', 'katana-player.js', 'camera.js'];
 
   function enclosingMethod(lines, idx) {
     for (let i = idx; i >= 0; i--) {

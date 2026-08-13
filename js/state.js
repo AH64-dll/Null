@@ -166,6 +166,13 @@ export const state = {
   // "total earned" stat; nz_digitsSpent). Session copy of the persisted
   // total; never reset.
   digitsSpent: 0,
+  // digitsEarned: digits granted at the most recent epilogue (computed by
+  // computeDigits in data/shop.js). WRITTEN by main.js grantEpilogueRewards;
+  // READ by ui.js game-over screen (falls back to state.digits while
+  // null = no grant happened yet this session — a 0 default would collide
+  // with a legitimately-granted 0). Transient display value (HIGH-2,
+  // FlowAudit 2026-08-11: cross-module read never declared).
+  digitsEarned: null,
   // theorems: active theorem ids for the CURRENT run — array of ids from
   // data/theorems.js (max 3, or 4 with the Pocket Theorem upgrade). SET by
   // main.js (Task E: reads nz_theorems; daily/weekly derive deterministically

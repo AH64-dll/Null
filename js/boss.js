@@ -350,7 +350,7 @@ export class Boss {
 
     const absorbed = this.value * 3;
     playerRef.value += absorbed;
-    playerRef.maxHp += absorbed * 0.2;
+    playerRef.maxHp += absorbed * 0.24;
     state.score += absorbed * 20;
     state.kills++;
     state.combo += 5;
@@ -628,7 +628,7 @@ export class Boss {
       const absorbed = this.value * 3;
       if (player) {
         player.value += absorbed;
-        player.maxHp += absorbed * 0.2;
+        player.maxHp += absorbed * 0.24;
       }
       state.score += absorbed * 20;
       state.kills++;

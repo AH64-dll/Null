@@ -26,7 +26,7 @@ describe('game loop stability', () => {
     state.score = 100;
     expect(() => showEpilogue()).not.toThrow();
     expect(document.getElementById('game-over').classList.contains('hidden')).toBe(false);
-    expect(document.getElementById('final-build').textContent).toBe('—');
+    expect(document.getElementById('final-score').textContent).toBe('100');
   });
 
   it('player death: death sequence runs, then the epilogue freezes the world', () => {

@@ -234,6 +234,45 @@ describe('W4 SQUARE — charged pistol tiers (Task E)', () => {
     expect(off.hp).toBe(75);
   });
 
+  it('tier-1 tap lands when aimed at the enemy BODY, not the center needle (GoCombat 2026-08-11)', () => {
+    // Regression for "enemies are not dying": the old 0.6·size+6 corridor
+    // (±21-24px for wave enemies) made shots miss unless the aim threaded
+    // the enemy's exact center — lethal at the 400-600px range where
+    // enemies live before they converge. A size-30 normal at 30px off-axis
+    // (old corridor 24 → miss) is a shot on the drawn body and MUST land
+    // (new corridor 1.2·30+8 = 44 → hit). Damage/rng untouched.
+    const p = new Player('0');
+    state.player = p;
+    p.x = 500; p.y = 350; p.value = 0;
+    const body = enemyAt(600, 320, 10, 'normal'); // 30px off the 0° line
+    state.enemies = [body];
+    p.fireChargedPistol(0, 0);
+    expect(body.hp).toBeCloseTo(75 - 14, 5);
+    // Genuine-miss contract stays intact: 50px off-axis is still a miss.
+    p.pistolCooldown = 0;
+    const clear = enemyAt(600, 300, 10, 'normal');
+    state.enemies = [clear];
+    p.fireChargedPistol(0, 0);
+    expect(clear.hp).toBe(75);
+    expect(state.projectiles).toHaveLength(0); // still a hitscan, no spawns
+  });
+
+  it('CHARGED tiers keep the validated narrow corridor — 30px off-axis stays a miss (GoCombat 2026-08-11)', () => {
+    // Judge challenge: the aim-feel widening is scoped to the tier-1 TAP
+    // (single-hit, balance-neutral). Tier-2+ PENETRATE every enemy on the
+    // line, so their corridor must stay 0.6·size+6 — a 30px off-axis enemy
+    // (outside 24, inside the tap's 44) must NOT take charged damage.
+    const p = new Player('0');
+    state.player = p;
+    p.x = 500; p.y = 350; p.value = 0;
+    const near = pistolEnemy();
+    const off = enemyAt(600, 320, 10, 'normal'); // 30px off the 0° line
+    state.enemies = [near, off];
+    p.fireChargedPistol(0, 0.45); // tier-2 ×2
+    expect(near.hp).toBeCloseTo(75 - 28, 5);
+    expect(off.hp).toBe(75); // penetration reach unchanged by the tap fix
+  });
+
   it('beam thickness scales with tier (3/6/9)', () => {
     const p = new Player('0');
     state.player = p;

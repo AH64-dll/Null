@@ -4,6 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>NULL - The Number Zero</title>
+<!-- Favicon (2026-08-11): inline monochrome ledger '0' — no asset file, no
+     ico pipeline; matches the paper/ink identity instead of the browser's
+     generic tab dot. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111'/%3E%3Ctext x='16' y='25' font-family='Times New Roman,serif' font-size='26' fill='%23f8f7f3' text-anchor='middle'%3E0%3C/text%3E%3C/svg%3E">
+<!-- Noscript fallback (2026-08-11): without JS the page is a blank canvas —
+     state it plainly instead. -->
+<noscript>
+  <div style="position:fixed;inset:0;background:#f8f7f3;color:#111;font-family:'Times New Roman',serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:24px;">
+    <h1 style="font-size:42px;letter-spacing:12px;margin:0;">NULL</h1>
+    <p style="font-style:italic;color:#555;">The Number Zero</p>
+    <p style="max-width:440px;font-size:13px;color:#444;">This game requires JavaScript. Please enable it to begin the count.</p>
+  </div>
+</noscript>
 <link rel="stylesheet" href="css/style.css">
 <style>
   /* W6 X2 high-contrast (Task D): ui.js updateHUD toggles the `high-contrast`
@@ -46,6 +59,7 @@
         <div><span id="hud-wave">WAVE 0</span></div>
         <div>SCORE <span id="hud-score">0</span></div>
         <div>ABSORBED <span id="hud-kills">0</span></div>
+        <div>ENEMIES <span id="hud-enemies-left">0</span></div>
       </div>
     </div>
 
@@ -58,7 +72,6 @@
         <p>Final Score: <span id="final-score">0</span></p>
         <p>Final Value: <span id="final-value">0</span></p>
         <p>Numbers Absorbed: <span id="final-kills">0</span></p>
-        <p>Build: <span id="final-build">—</span></p>
       </div>
       <p class="high-score-text">Digits Earned: <span id="epilogue-digits">+0 DIGITS</span></p>
       <p class="epilogue-line hidden" id="epilogue-epitaph"></p>
@@ -81,8 +94,7 @@
           <div class="controls-info">
             <p><strong id="ctrl-move">W A S D</strong> — Move</p>
             <p><strong id="ctrl-gun">LMB</strong> — Pistol (hold to charge, release to fire)</p>
-            <p><strong id="ctrl-sword">RMB</strong> — Sword (Melee)</p>
-            <p><strong id="ctrl-sword-mmb">MMB</strong> — Sword (melee)</p>
+            <p><strong id="ctrl-sword">RMB / MMB</strong> — Sword (Melee)</p>
             <p><strong id="ctrl-dash">SHIFT</strong> — Dash (Perfect Dodge)</p>
             <p><strong id="ctrl-blink">SPACE</strong> — Blink (Teleport)</p>
             <p><strong id="ctrl-swap">TAB</strong> — Swap Stance (Operators)</p>
@@ -90,7 +102,6 @@
             <p><strong id="ctrl-special">Q</strong> — Factorial Burst</p>
             <p><strong id="ctrl-divide">F</strong> — Divide Shot</p>
             <p><strong id="ctrl-reel">R</strong> — Root Reel</p>
-            <p class="controls-hint">TAB — swap stance · Q/F/R — burst / divide / reel</p>
           </div>
         </div>
 
@@ -206,15 +217,17 @@
       <button id="leaderboard-close-btn" class="codex-btn">CLOSE</button>
     </div>
 
+    <!-- (GoCharSel 2026-08-11) char-select rework: inline panel styles
+         moved to css/style.css scoped rules (ledger look + fit). -->
     <div id="character-select" class="hidden">
       <h1>SELECT DIGIT</h1>
       <p class="char-select-subtitle">Choose your starting numeral</p>
       <div id="character-cards"></div>
       <div class="char-best-wave">Best Wave: <span id="best-wave-display">0</span></div>
-      <div id="theorem-panel" style="width:100%;max-width:760px;display:flex;flex-direction:column;align-items:center;margin-bottom:16px;">
-        <h3 style="font-size:16px;color:#111;letter-spacing:6px;margin:14px 0 6px 0;font-family:'Times New Roman',serif;">THEOREMS</h3>
+      <div id="theorem-panel">
+        <h3>THEOREMS</h3>
         <div id="theorem-slot-display" class="char-best-wave"></div>
-        <div id="theorem-cards" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:8px;"></div>
+        <div id="theorem-cards"></div>
       </div>
       <button id="char-back-btn" class="codex-btn">BACK</button>
     </div>

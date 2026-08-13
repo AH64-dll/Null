@@ -36,11 +36,23 @@ export function getHpMult() {
   // (the trade for the suppressed pickup/powerup drops). An unset theorems
   // array means no theorem — the fold-in is byte-identical to the baseline.
   const zeroPickupMult = (state.theorems || []).includes('zeroPickups') ? 1.1 : 1;
-  return Math.min(1 + 0.12 * state.wave * state.wave, 100) * hpMult(state) * zeroPickupMult;
+  // Waves 1–29 keep the validated 1+0.12·wave² curve exactly (capped at 100).
+  // Past wave 29 the old hard cap made endless waves FLATTEN in HP while the
+  // player's value snowballs quadratically — endless got EASIER the deeper
+  // you went (design audit 2026-08-11). The cap is unclamped into a gentle
+  // 1.03^persisted-wave climb: wave 40 ≈ 138, wave 50 ≈ 186, wave 100 ≈ 815.
+  const base = Math.min(1 + 0.12 * state.wave * state.wave, 100);
+  const beyond = state.wave > 29 ? base * Math.pow(1.03, state.wave - 29) : base;
+  return beyond * hpMult(state) * zeroPickupMult;
 }
 
 export function getDamageMult() {
-  return Math.pow(getHpMult(), 0.4) * dmgMult(state);
+  // Exponent 0.36 (was 0.4, balance study 2026-08-11): the study measured
+  // raw pack contact at 130–290% of maxHp per hit by wave 8+ (clamp-bound),
+  // with TTD under an 8-enemy pack at 0.1–0.8s. The exponent softens the
+  // late-game hose: −5% at wave 1, −13% at wave 25 — early wave combat is
+  // essentially unchanged, the murder curve on w10+ eases.
+  return Math.pow(getHpMult(), 0.36) * dmgMult(state);
 }
 
 // W4 PRIME DIRECTIVE theorem: the pool collapses to 'prime' only — the same

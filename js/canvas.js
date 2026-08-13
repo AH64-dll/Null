@@ -2,9 +2,19 @@ const canvas = document.getElementById('gameCanvas');
 const ctx = canvas ? canvas.getContext('2d') : null;
 const W = 1000, H = 700;
 
+// HiDPI backing store (QA audit 2026-08-11): the canvas was a fixed 1000×700
+// bitmap stretched to the display, so it rendered soft on 1.5×/2× screens.
+// Scale the backing store by the device pixel ratio (capped at 2 — the game
+// is paper-flat; beyond 2× is imperceptible and only burns fill rate).
+// main.js sets the DPR-scaled base transform every frame. In test
+// environments devicePixelRatio is undefined → DPR 1 → byte-identical.
+export const DPR = (typeof window !== 'undefined' && window.devicePixelRatio)
+  ? Math.min(window.devicePixelRatio, 2)
+  : 1;
+
 if (canvas) {
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
 }
 
 // Track save/restore balance so a leaked save anywhere can never accumulate

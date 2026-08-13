@@ -248,8 +248,8 @@ describe('W8 MIRROR e — 6s value copy (Task A)', () => {
     //   floor(floor((30 * 2 + 6) * 1.12) * 3)
     expect(e.maxHp).toBe(Math.floor(Math.floor((30 * 2 + 6) * 1.12) * 3));
     expect(e.hp).toBe(e.maxHp); // the copy refills the pool
-    // damage = floor((3 + 30*1.2) * 5 * 1.12^0.4)
-    expect(e.damage).toBe(Math.floor((3 + 30 * 1.2) * 5 * Math.pow(1.12, 0.4)));
+    // damage = floor((3 + 30*1.2) * 5 * 1.12^0.36)
+    expect(e.damage).toBe(Math.floor((3 + 30 * 1.2) * 5 * Math.pow(1.12, 0.36)));
     expect(e.maxHp).toBeGreaterThan(startHp);
   });
 

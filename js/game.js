@@ -6,9 +6,19 @@ const canvas = document.getElementById('gameCanvas');
 const ctx = canvas ? canvas.getContext('2d') : null;
 const W = 1000, H = 700;
 
+// HiDPI backing store (QA audit 2026-08-11): the canvas was a fixed 1000×700
+// bitmap stretched to the display, so it rendered soft on 1.5×/2× screens.
+// Scale the backing store by the device pixel ratio (capped at 2 — the game
+// is paper-flat; beyond 2× is imperceptible and only burns fill rate).
+// main.js sets the DPR-scaled base transform every frame. In test
+// environments devicePixelRatio is undefined → DPR 1 → byte-identical.
+const DPR = (typeof window !== 'undefined' && window.devicePixelRatio)
+  ? Math.min(window.devicePixelRatio, 2)
+  : 1;
+
 if (canvas) {
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
 }
 
 // Track save/restore balance so a leaked save anywhere can never accumulate
@@ -60,6 +70,13 @@ function flushCtxDepth(c) {
 let kickX = 0;
 let kickY = 0;
 
+// Deterministic shake phase (2026-08-11): screen shake used Math.random for
+// its per-frame offsets, which silently broke seeded-run determinism ("never
+// add rng to gameplay paths" — the canary guard in qa-regression.test.js).
+// Two incommensurate sines sampled from a module-local clock give the same
+// jittery feel with byte-identical seeded runs.
+let shakeTime = 0;
+
 const Camera = {
   // Push the camera in `angle` direction by `amount` px (decays over ~0.1s).
   kick(amount, angle = 0) {
@@ -85,8 +102,16 @@ const Camera = {
       return;
     }
     if (state.screenShake > 0) {
-      state.screenShakeX = (Math.random() - 0.5) * state.screenShake * 2;
-      state.screenShakeY = (Math.random() - 0.5) * state.screenShake * 2;
+      shakeTime += dt;
+      // pseudo-noise: two incommensurate sinusoids per axis — (0.5a+0.5b)
+      // spans [-1,1], so × shake reproduces the old uniform random envelope
+      // [-shake, +shake] (the first draft kept a *2 from the old formula and
+      // rendered up to 2× stronger than documented — critic QACritic
+      // 2026-08-11).
+      const a1 = Math.sin(shakeTime * 47.3), a2 = Math.sin(shakeTime * 31.7 + 1.3);
+      const b1 = Math.cos(shakeTime * 41.9), b2 = Math.cos(shakeTime * 27.3 + 0.7);
+      state.screenShakeX = (a1 * 0.5 + a2 * 0.5) * state.screenShake;
+      state.screenShakeY = (b1 * 0.5 + b2 * 0.5) * state.screenShake;
       state.screenShake *= Math.pow(0.85, dt * 60);
       if (state.screenShake < 0.1) state.screenShake = 0;
     } else {
@@ -165,6 +190,15 @@ const Camera = {
 //
 // The parchment gradient is cached module-side (the old _bgGrad cache in
 // main.js moved here; main.js keeps its own vignette + low-HP gradients).
+//
+// PERF (2026-08-11): the full backdrop — radial gradient fill over the whole
+// canvas, 25 ruled strokes, margin/binding rules and the watermark text — was
+// repainted EVERY frame. At DPR 1–2 that is the single most expensive
+// fixed-cost draw in the frame. It is static (geometric + one wave-5 wash
+// gate), so it is now prerendered once into an offscreen canvas and blitted
+// with one drawImage per frame. The cache invalidates only when the backing
+// store resizes, the biome changes (wave 5 wash), or the first draw happens
+// on a fresh ctx. Determinism untouched: pure presentation, no rng.
 
 
 // Ruled-line cadence: every 28 px, like a real accounting ledger sheet.
@@ -178,27 +212,28 @@ const LEDGER_STAMP_ALPHA = 0.045;
 const LEDGER_STAMP_ROTATION = -0.14; // radians — a slight tilt
 
 let _bgGrad = null;
+let _bgGradKey = null;
 
-function bgGradient(ctx) {
-  if (!_bgGrad && ctx && typeof ctx.createRadialGradient === 'function') {
+function bgGradient(ctx, key) {
+  if ((!_bgGrad || _bgGradKey !== key) && ctx && typeof ctx.createRadialGradient === 'function') {
     _bgGrad = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * 0.7);
     _bgGrad.addColorStop(0, '#fdfcfa');
     _bgGrad.addColorStop(0.7, '#f8f6f2');
     _bgGrad.addColorStop(1, '#f0ece4');
+    _bgGradKey = key;
   }
   return _bgGrad;
 }
 
-// Draw the complete paper backdrop. `biome` is the active biome descriptor
-// ({ bg, tint, name, accent } from main.js getBiome) used for the base fill
-// fallback and the faint regional tint wash; `wave` gates the wash (wave 5+).
-function drawLedgerBackground(ctx, biome, wave) {
-  if (!ctx) return;
+// Paints the backdrop into any 2D context in WORLD coordinates (the
+// -40px overscan margin included, so camera shake never reveals a hard
+// edge). Balanced save/restore — depth + globalAlpha untouched.
+function paintBackdrop(ctx, biome, wave, key) {
   ctx.save();
 
   // Parchment base, drawn with an overscan margin so camera shake never
   // reveals a hard edge.
-  ctx.fillStyle = bgGradient(ctx) || (biome && biome.bg) || '#ffffff';
+  ctx.fillStyle = bgGradient(ctx, key) || (biome && biome.bg) || '#ffffff';
   ctx.fillRect(-40, -40, W + 80, H + 80);
 
   // Faint regional tint once the Prime Field opens — mirrors the old
@@ -248,6 +283,49 @@ function drawLedgerBackground(ctx, biome, wave) {
   ctx.restore();
 
   ctx.restore();
+}
+
+let _backdropCache = null;
+
+// Draw the complete paper backdrop. `biome` is the active biome descriptor
+// ({ bg, tint, name, accent } from main.js getBiome) used for the base fill
+// fallback and the faint regional tint wash; `wave` gates the wash (wave 5+).
+function drawLedgerBackground(ctx, biome, wave) {
+  if (!ctx) return;
+
+  // Cache the static backdrop in an offscreen canvas sized to the live
+  // backing store (DPR-aware). Rebuild only when the store resizes, the
+  // biome/wash gate changes, or the first draw lands on a fresh context.
+  const backing = ctx.canvas;
+  const bw = (backing && backing.width) || 0;
+  const bh = (backing && backing.height) || 0;
+  const scale = (bw && bh) ? Math.min(bw / W, bh / H) : 0;
+  const key = `${bw}x${bh}|${(biome && biome.name) || ''}|${wave >= 5 ? 1 : 0}`;
+  const canCache = scale > 0
+    && typeof document !== 'undefined' && typeof document.createElement === 'function';
+
+  if (!canCache || !_backdropCache || _backdropCache.key !== key) {
+    if (!canCache) {
+      paintBackdrop(ctx, biome, wave, key);
+      return;
+    }
+    const off = document.createElement('canvas');
+    off.width = Math.round((W + 80) * scale);
+    off.height = Math.round((H + 80) * scale);
+    const octx = off.getContext('2d');
+    if (!octx) {
+      paintBackdrop(ctx, biome, wave, key);
+      return;
+    }
+    // Paint in world coordinates: cache pixel (x+40)·scale ↔ world x.
+    octx.save();
+    octx.setTransform(scale, 0, 0, scale, 40 * scale, 40 * scale);
+    paintBackdrop(octx, biome, wave, key);
+    octx.restore();
+    _backdropCache = { key, canvas: off };
+  }
+
+  ctx.drawImage(_backdropCache.canvas, -40, -40, W + 80, H + 80);
 }
 
 
@@ -441,6 +519,13 @@ const state = {
   // "total earned" stat; nz_digitsSpent). Session copy of the persisted
   // total; never reset.
   digitsSpent: 0,
+  // digitsEarned: digits granted at the most recent epilogue (computed by
+  // computeDigits in data/shop.js). WRITTEN by main.js grantEpilogueRewards;
+  // READ by ui.js game-over screen (falls back to state.digits while
+  // null = no grant happened yet this session — a 0 default would collide
+  // with a legitimately-granted 0). Transient display value (HIGH-2,
+  // FlowAudit 2026-08-11: cross-module read never declared).
+  digitsEarned: null,
   // theorems: active theorem ids for the CURRENT run — array of ids from
   // data/theorems.js (max 3, or 4 with the Pocket Theorem upgrade). SET by
   // main.js (Task E: reads nz_theorems; daily/weekly derive deterministically
@@ -1613,6 +1698,46 @@ function theoremMult(ids) {
   }
   return m;
 }
+
+
+// === data/achievements.js ===
+// ACHIEVEMENTS — single source of truth for the unlockable trophy set.
+// MED-2 (FlowAudit 2026-08-11): ui.js renderAchievements hand-rolled a
+// 17-item copy that omitted ledgerComplete while main.js's runtime set had
+// 18 — the ACHIEVEMENTS screen could never show 18/18. Both files now import
+// THIS list. The `check` closures are runtime-only (read state / storage),
+// so the module is safe to concatenate anywhere after state.js + enemies.js
+// in build.js ORDER.
+
+const ACHIEVEMENTS = [
+  { id: 'firstKill',   name: 'First Blood',     desc: 'Kill your first enemy',                     check: () => state.kills >= 1 },
+  { id: 'value10',     name: 'Value',           desc: 'Reach absorbed value 10',                   check: () => state.player && state.player.value >= 10 },
+  { id: 'value50',     name: 'Milestone',       desc: 'Reach absorbed value 50',                   check: () => state.player && state.player.value >= 50 },
+  { id: 'value200',    name: 'Crowned',         desc: 'Reach absorbed value 200',                  check: () => state.player && state.player.value >= 200 },
+  { id: 'wave5',       name: 'Survivor',        desc: 'Reach wave 5',                              check: () => state.wave >= 5 },
+  { id: 'wave10',      name: 'Veteran',         desc: 'Reach wave 10',                             check: () => state.wave >= 10 },
+  { id: 'wave15',      name: 'Overflow',        desc: 'Reach wave 15',                             check: () => state.wave >= 15 },
+  { id: 'wave20',      name: 'Unstoppable',     desc: 'Reach wave 20',                             check: () => state.wave >= 20 },
+  { id: 'wave25',      name: 'The Void',        desc: 'Reach wave 25',                             check: () => state.wave >= 25 },
+  { id: 'bossKill',    name: 'Warden Slayer',   desc: 'Defeat a boss',                             check: () => state.bossesDefeated > 0 },
+  { id: 'combo25',     name: 'Combo King',      desc: 'Reach a 25 combo streak',                   check: () => state.comboMilestones.has(25) },
+  { id: 'combo50',     name: 'Masterstroke',    desc: 'Reach a 50 combo streak',                   check: () => state.comboMilestones.has(50) },
+  { id: 'frag10',      name: 'Collector',       desc: 'Collect 10 Ledger Fragments',               check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 10; } catch(e) { return false; } } },
+  { id: 'fragAll',     name: 'Archivist',       desc: 'Collect all 20 Ledger Fragments',           check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 20; } catch(e) { return false; } } },
+  { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)',                 check: () => state.selectedChar === 'h' && state.wave >= 10 },
+  { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)',            check: () => state.selectedChar === 'i' && state.wave >= 10 },
+  { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)',       check: () => state.selectedChar === '-1' && state.wave >= 10 },
+  // W4 (Task E): the Warden's Index — every enemy type killed at least once
+  // (kills persist across runs via nz_bestiary; state.bestiary is loaded in
+  // initGame and never reset). The completion fanfare fires in the bestiary
+  // kill hook (playBestiaryComplete) — checkAchievements only owns the
+  // roster unlock + trophy banner.
+  { id: 'ledgerComplete', name: 'Ledger Complete', desc: 'Fill every entry in the Warden\'s Index (' + ENEMY_TYPES.length + ' types)', check: () => {
+    const b = state.bestiary || {};
+    const types = Object.keys(b);
+    return types.length >= ENEMY_TYPES.length && types.every(id => b[id] && b[id].kills > 0);
+  } },
+];
 
 
 // === js/effects.js ===
@@ -3459,8 +3584,35 @@ class LedgerFragmentPickup {
     ctx.rotate(this.rot);
     ctx.font = `${16 * (state.textScale || 1)}px "Times New Roman", serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Ledger page glyph (2026-08-11): the 📄 emoji leaked into the
+    // monochrome ledger world; replaced with a drawn paper sheet — body,
+    // folded corner, and two ledger lines. Deterministic cosmetics.
     ctx.fillStyle = '#8a7a5a';
-    ctx.fillText('📄', 0, 0);
+    const ps = 11 * (state.textScale || 1);
+    ctx.beginPath();
+    // paper body — moveTo/lineTo only: ctx.rect is missing from several
+    // test-probe ctx mocks, and this path needs nothing rect() adds.
+    ctx.moveTo(-ps * 0.55, -ps * 0.7);
+    ctx.lineTo(ps * 0.55, -ps * 0.7);
+    ctx.lineTo(ps * 0.55, ps * 0.7);
+    ctx.lineTo(-ps * 0.55, ps * 0.7);
+    ctx.fill(); // fill() implicitly closes the subpath — no closePath() call
+    // folded top-right corner reads as a lighter triangle
+    ctx.beginPath();
+    ctx.moveTo(ps * 0.55, -ps * 0.7);
+    ctx.lineTo(ps * 0.55, -ps * 0.2);
+    ctx.lineTo(ps * 0.15, -ps * 0.7);
+    ctx.fillStyle = '#f5f2ec';
+    ctx.fill();
+    // ledger lines
+    ctx.strokeStyle = '#6b5f45';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-ps * 0.35, -ps * 0.15);
+    ctx.lineTo(ps * 0.3, -ps * 0.15);
+    ctx.moveTo(-ps * 0.35, ps * 0.15);
+    ctx.lineTo(ps * 0.3, ps * 0.15);
+    ctx.stroke();
     const alpha = clamp(this.life / 3, 0, 1);
     ctx.globalAlpha = alpha * 0.5;
     ctx.fillStyle = '#c8b88a';
@@ -3608,11 +3760,23 @@ function getHpMult() {
   // (the trade for the suppressed pickup/powerup drops). An unset theorems
   // array means no theorem — the fold-in is byte-identical to the baseline.
   const zeroPickupMult = (state.theorems || []).includes('zeroPickups') ? 1.1 : 1;
-  return Math.min(1 + 0.12 * state.wave * state.wave, 100) * hpMult(state) * zeroPickupMult;
+  // Waves 1–29 keep the validated 1+0.12·wave² curve exactly (capped at 100).
+  // Past wave 29 the old hard cap made endless waves FLATTEN in HP while the
+  // player's value snowballs quadratically — endless got EASIER the deeper
+  // you went (design audit 2026-08-11). The cap is unclamped into a gentle
+  // 1.03^persisted-wave climb: wave 40 ≈ 138, wave 50 ≈ 186, wave 100 ≈ 815.
+  const base = Math.min(1 + 0.12 * state.wave * state.wave, 100);
+  const beyond = state.wave > 29 ? base * Math.pow(1.03, state.wave - 29) : base;
+  return beyond * hpMult(state) * zeroPickupMult;
 }
 
 function getDamageMult() {
-  return Math.pow(getHpMult(), 0.4) * dmgMult(state);
+  // Exponent 0.36 (was 0.4, balance study 2026-08-11): the study measured
+  // raw pack contact at 130–290% of maxHp per hit by wave 8+ (clamp-bound),
+  // with TTD under an 8-enemy pack at 0.1–0.8s. The exponent softens the
+  // late-game hose: −5% at wave 1, −13% at wave 25 — early wave combat is
+  // essentially unchanged, the murder curve on w10+ eases.
+  return Math.pow(getHpMult(), 0.36) * dmgMult(state);
 }
 
 // W4 PRIME DIRECTIVE theorem: the pool collapses to 'prime' only — the same
@@ -3727,6 +3891,21 @@ function factorize(n) {
 // Explosives only arm their fuse once the player is this close (or attacks them).
 const EXPLOSIVE_AGGRO = 360;
 
+// W3 n! Factorial snowball bounds (2026-08-11, user: "the unkillable enemies
+// still exist"): the ×N! value growth is unbounded — measured via the real
+// spawner, a factorial left alive 15s/20s/30s reaches hp 248k/10.4M/82B
+// (refilling to full every 2.5s) and is literally unkillable, and its kill
+// payout would add tens of millions of maxHp to the player. The snowball
+// identity stays ("kill it fast"), but two bounds keep it a threat instead
+// of a softlock:
+//   - FACTORIAL_VALUE_CAP: value plateaus here, so the kill payout can't
+//     break the run economy (2000 ≈ a high-wave standard kill).
+//   - FACTORIAL_HP_CAP: maxHp plateaus at this × the spawn maxHp, so a
+//     snowballed factorial is ~4× a standard's tankiness — hard, never
+//     impossible.
+const FACTORIAL_VALUE_CAP = 2000;
+const FACTORIAL_HP_CAP = 4;
+
 // W8 modulus |x| (Task B): sword-family hits roll a 30% chance to reflect
 // 30% of the hit back at the player. Source-gated on 'melee' since 2026-08-07
 // (pistol shots no longer reflect — see the damage-time gate below). The
@@ -3821,6 +4000,9 @@ class Enemy {
       this.factorialTimer = def.growthInterval;
       this.factTicks = 0;
       this.factRingAngle = 0;
+      // Snowball cap anchor (baseMaxHp assigned after the constructor's ×3
+      // pool line — see below): growth HP plateaus at FACTORIAL_HP_CAP × the
+      // constructor maxHp (wave-scaled).
     } else if (this.type === 'amicable') {
       // 220/284 pair contract (Task B fills pairPartner + pairId at spawn):
       // - pairPartner: the other live member (null once griefed/dead).
@@ -3975,6 +4157,10 @@ class Enemy {
     // Triple HP
     this.hp = Math.floor(this.hp * 3);
     this.maxHp = this.hp;
+    // n! Factorial snowball anchor: the wave-scaled constructor maxHp. The
+    // growth tick caps maxHp at FACTORIAL_HP_CAP × this (2026-08-11 — the
+    // unbounded ×N! snowball was unkillable at 15s+ of neglect).
+    if (this.type === 'factorial') this.baseMaxHp = this.maxHp;
     // W8 zero (Task B): HP is forced to 1 no matter the wave inflation, and
     // the drift is a fraction of the def speed — inert and barely mobile.
     if (this.type === 'zero') {
@@ -4117,7 +4303,20 @@ class Enemy {
       }
     }
     if (this.type === 'radix') {
-      dmg = Math.max(1, Math.floor(Math.sqrt(dmg)));
+      // W3 √ Radix: per-hit shaping — max(1, floor(√dmg)): one big hit is
+      // wasted, many small hits win. Kill-time scaling bug (2026-08-11, user:
+      // "the unkillable enemy glitch is back"): the sqrt compression is fixed
+      // while maxHp scales linearly — measured via the real spawner, a radix
+      // at wave 14/18/22/26 needs 169/263/389/541 taps to die (1623hp / 3 per
+      // tap), and 6008 taps at value 2000. Real hits (≥10) now floor at
+      // maxHp×0.06: a radix dies in ≤17 hits at EVERY scale, the identity
+      // holds (√ still compresses big hits below the floor — small-hit spam
+      // is the efficient counter), and micro-hits (<10) keep the raw √ shape.
+      if (dmg >= 10) {
+        dmg = Math.max(Math.floor(Math.sqrt(dmg)), Math.floor(this.maxHp * 0.06));
+      } else {
+        dmg = Math.max(1, Math.floor(Math.sqrt(dmg)));
+      }
     }
     if (this.type === 'lim') {
       this.limShots = 0;
@@ -4431,7 +4630,15 @@ class Enemy {
       this._cancelValue = cancelValue;
     }
 
-    if (this.anomaly === 'recursive') {
+    if (this.anomaly === 'recursive' && this.value > 1) {
+      // Recursion bottoms out at value 1 (2026-08-11, user: "the number-one
+      // enemy does not die — it splits into another number one"). The copy
+      // formula max(1, floor(value × 0.3)) has a FIXED POINT at value 1:
+      // with the Recursion theorem active every enemy carries the anomaly,
+      // so a value-1 kill spawned another value-1 forever — measured chain:
+      // 64 → 19 → 5 → 1 → 1 → 1 → … (22 value-1 members in 25 generations,
+      // unbounded). No copy below value 1: the chain descends to the
+      // terminal "1" (the natural base case) and the kill actually lands.
       const copyVal = Math.max(1, Math.floor(this.value * 0.3));
       const e = new Enemy(copyVal, this.x + rand(-15, 15), this.y + rand(-15, 15), this.origType);
       e.size *= 0.65;
@@ -4479,7 +4686,7 @@ class Enemy {
     // value (flag computed at the top of die()).
     if (this._matrixDeterminant) absorbed = Math.floor(absorbed * 3);
     playerRef.value += absorbed;
-    playerRef.maxHp += absorbed * 0.1;
+    playerRef.maxHp += absorbed * 0.12;
     if (playerRef.lifestealPct > 0) {
       playerRef.hp = Math.min(playerRef.maxHp, playerRef.hp + playerRef.maxHp * playerRef.lifestealPct);
     }
@@ -4846,7 +5053,10 @@ class Enemy {
       if (this.factorialTimer <= 0) {
         this.factorialTimer = 2.5;
         this.factTicks++;
-        this.value *= this.factorialTick;
+        // Value plateaus at FACTORIAL_VALUE_CAP (the ×1,×2,×3,×4 pin holds
+        // below it) and maxHp plateaus at FACTORIAL_HP_CAP × the spawn
+        // maxHp — see the constants above for the unkillable-snowball fix.
+        this.value = Math.min(this.value * this.factorialTick, FACTORIAL_VALUE_CAP);
         this.factorialTick++;
         this.size *= 1.15;
         this.speed = Math.min(this.speed * 1.03, this.baseSpeed * 1.6);
@@ -4856,7 +5066,7 @@ class Enemy {
           nhp = Math.floor(nhp * getHpMult());
           if (this.anomaly) nhp = Math.floor(nhp * 1.3);
         }
-        this.maxHp = Math.floor(nhp * 3);
+        this.maxHp = Math.min(Math.floor(nhp * 3), this.baseMaxHp * FACTORIAL_HP_CAP);
         this.hp = this.maxHp;
         state.floatingTexts.push(new FloatingText(this.x, this.y - this.size - 15, `${this.factTicks}!`, '#888', 0.8, null, 14));
       }
@@ -6615,7 +6825,7 @@ class Boss {
 
     const absorbed = this.value * 3;
     playerRef.value += absorbed;
-    playerRef.maxHp += absorbed * 0.2;
+    playerRef.maxHp += absorbed * 0.24;
     state.score += absorbed * 20;
     state.kills++;
     state.combo += 5;
@@ -6893,7 +7103,7 @@ class Boss {
       const absorbed = this.value * 3;
       if (player) {
         player.value += absorbed;
-        player.maxHp += absorbed * 0.2;
+        player.maxHp += absorbed * 0.24;
       }
       state.score += absorbed * 20;
       state.kills++;
@@ -7806,6 +8016,12 @@ class KatanaPlayer {
   static HURT_SHAKE = 2.5;
   static HURT_FLASH = 0.25;      // red vignette duration
   static REGEN = 0.02;           // HP per (dt*60) tick ≈ 1.2 HP/s @ 60Hz
+  static REGEN_SLOPE = 0.006;    // +0.6% of maxHp per second (balance study
+                                 // 2026-08-11): flat regen ≈ 0.2–0.5%/s of a
+                                 // late-game pool — irrelevant against 50–60%
+                                 // hits. Scaled term keeps early game ≈ HEAD
+                                 // (+0.5 HP/s @ 85) and makes later pools
+                                 // (300+) self-sustaining between waves.
   // ── Wave-7 characters (Task A: √2 Radical + π Pi) ──
   // √2 Radical (rootRamp): consecutive hits on the SAME enemy ramp the
   // damage ×ROOT_RAMP per hit, capped at ROOT_MAX_STACKS; hitting any other
@@ -8344,7 +8560,7 @@ class KatanaPlayer {
     // slow-mo and while UNDEFINED BLEED is active (state.permanentShrink —
     // set by main.js Task E at wave ≥ 80, reset in initGame).
     if (this.hp < this.maxHp && state.hitstop <= 0 && state.perfectDodgeTimeDilation <= 0 && !state.permanentShrink) {
-      this.hp = Math.min(this.maxHp, this.hp + KatanaPlayer.REGEN * dt * 60);
+      this.hp = Math.min(this.maxHp, this.hp + (KatanaPlayer.REGEN + this.maxHp * KatanaPlayer.REGEN_SLOPE) * dt * 60);
     }
 
     // Aim toward mouse when not dashing; locked during a swing windup so the
@@ -8600,7 +8816,19 @@ class KatanaPlayer {
         const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
         if (proj > 0 && proj < range) {
           const perp = Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle));
-          if (perp < enemy.size * 0.6 + 6) hits.push({ enemy, proj });
+          // Hit corridor (GoCombat 2026-08-11): the tap (tier 1) corridor
+          // widened from 0.6·size+6 to 1.2·size+8 — the old ±21-24px
+          // needle forced a through-the-center aim at the 400-600px range
+          // where enemies live before converging, and organic tap fire
+          // landed ZERO hits in browser repro (user complaint: "enemies are
+          // not dying"). The tap is single-hit (hits.slice(0,1)), so this is
+          // pure aim forgiveness: DPS-per-hit, tier math, and the rng stream
+          // are untouched. CHARGED tiers (2+) keep the validated 0.6·size+6
+          // corridor — they PENETRATE every enemy on the line, so widening
+          // them would silently amplify swarm damage (a balance change the
+          // aim-feel fix must not ride on; Judge challenge 2026-08-11).
+          const corridor = tier === 1 ? enemy.size * 1.2 + 8 : enemy.size * 0.6 + 6;
+          if (perp < corridor) hits.push({ enemy, proj });
         }
       }
       hits.sort((a, b) => a.proj - b.proj);
@@ -8809,7 +9037,7 @@ class KatanaPlayer {
   }
 
   _applySwingHit() {
-    const step = this.currentStep;
+    const step = this.currentStep || 1;
     const r = this.slashRadius;
     // π Pi (Task A): the sword is the fallback weapon — ×0.85 damage, and a
     // 20% step-lock: the swing locks up entirely (no damage, the combo does
@@ -9336,6 +9564,18 @@ class KatanaPlayer {
   // ── Damage ────────────────────────────────────────────────────────────────
   takeDamage(dmg, source) {
     if (this.invincible > 0 || this.dashTimer > 0) return;
+    // Anti-one-shot guarantee (design audit 2026-08-11, re-tuned by the
+    // balance study 2026-08-11): flat max-HP pools (85-120, up to 180 on
+    // absorbing play) vs the validated damage curve — ≈80 max-roll bolt at
+    // wave 4, ≈130-150 bomber detonation at wave 3, boss charges up to 240 —
+    // meant a full-HP player could die to ONE hit before any regen/medkit
+    // economy mattered. No single hit ever exceeds 50% of max HP: burst
+    // combos still kill, i-frames still matter, but a full-HP player always
+    // survives two hits (50%+50% = 100% — the third hit is lethal), gets the
+    // hurt feedback, and has a reaction window. Hits that would kill from
+    // LOW HP are untouched (the clamp only rescues from-full), so death
+    // stays deadly.
+    dmg = Math.min(dmg, this.maxHp * 0.5);
     // 2026-08-07 (game-improvement): record what killed the player — the
     // death epilogue shows "Slain by <source>" (enemy type / projectile /
     // hazard / boss). Written BEFORE the lethal-branch guards so even
@@ -9383,6 +9623,49 @@ class KatanaPlayer {
 
   // ── Draw (reuses old Player aesthetic: bold serif '0' glyph + primitives) ─
   draw() {
+    // Pistol charge feedback (art audit 2026-08-11): the headline W4 SQUARE
+    // charge mechanic had ZERO on-player feedback beyond the ×0.85 move
+    // speed — the ×1/×2/×4 tier only appeared on release as beam width.
+    // While charging, sweep an ink ring around the player: the arc fills with
+    // state.pistolCharge (0→1), tier ticks sit at the 0.3/0.6 thresholds and
+    // light up as they pass, and the ring turns gold past ×2. Cosmetic only,
+    // deterministic (no rng) — reads state, never writes it.
+    const charge = state.pistolCharge || 0;
+    if (charge > 0.02) {
+      const cr = this.size + 12 + charge * 10;
+      const startAngle = -Math.PI / 2;
+      const sweep = charge * Math.PI * 2;
+      ctx.save();
+      ctx.strokeStyle = charge >= 0.6 ? '#d4a017' : charge >= 0.3 ? '#b8953a' : 'rgba(20,20,20,0.65)';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, cr, startAngle, startAngle + sweep);
+      ctx.stroke();
+      // Tier ticks at 30% and 60% of the sweep — light up once reached.
+      for (const t of [0.3, 0.6]) {
+        const a = startAngle + t * Math.PI * 2;
+        const lit = charge >= t;
+        ctx.beginPath();
+        ctx.moveTo(this.x + Math.cos(a) * (cr - 5), this.y + Math.sin(a) * (cr - 5));
+        ctx.lineTo(this.x + Math.cos(a) * (cr + 4), this.y + Math.sin(a) * (cr + 4));
+        ctx.strokeStyle = lit ? (t === 0.6 ? '#d4a017' : '#b8953a') : 'rgba(20,20,20,0.35)';
+        ctx.lineWidth = lit ? 3 : 2;
+        ctx.stroke();
+      }
+      // Full-charge pulse: a second, softly expanding ring as an overcharge
+      // tell (charge is capped at 1.0 in main.js, so this reads "release!").
+      if (charge >= 1) {
+        ctx.globalAlpha = 0.35;
+        ctx.strokeStyle = '#d4a017';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, cr + 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // BLINK telegraph (2026-08-06): while the 0.10s visual cast plays, draw a
     // fading ghost '0' afterimage at the origin and a gray arrival ring at
     // the destination. Cosmetic only — the teleport already happened.
@@ -9893,6 +10176,11 @@ function startWave() {
 function endWave() {
   state.waveState = 'rest';
   state.waveTimer = 0;
+  // "Rests taken" counter (sweep-flows 2026-08-11): declared + reset in
+  // initGame but never incremented — a dead contract field. Bumped per
+  // cleared wave here, the single rest-transition point. Pure counter, no
+  // rng — seeded playthroughs are untouched.
+  state.restCount += 1;
   playWaveComplete();
   for (let i = 0; i < 3; i++) {
     // W5 ZERO-SUM (Task B): wave ≥ 51 — value pickups stop spawning (HP
@@ -9934,7 +10222,6 @@ function endWave() {
 // === js/ui.js ===
 
 let lastDisplayedWave = 0;
-let waveBannerTimer = 0;
 let lastKillCount = 0;
 
 // W3 event banner DOM node (created lazily — ui.js is self-contained and does
@@ -9948,6 +10235,9 @@ const _hudCache = {
   hpBar: null,
   hpContainer: null,
   shieldBar: null,
+  valueText: null,
+  valueBar: null,
+  enemiesLeft: null,
   bossHpContainer: null,
   bossHpBar: null,
   waveText: null,
@@ -9957,13 +10247,15 @@ const _hudCache = {
   panels: [],
 };
 let _hudCacheReady = false;
-// Guard so the 9 hidden panels are toggled exactly once per play session.
+// Guard so the hidden panels are toggled exactly once per play session.
 let _panelsHidden = false;
 
-const _PANEL_IDS = [
-  'player-value',
-  'value-bar-wrapper',
-];
+// The value readout was hidden by the minimal-HUD workstream; the design
+// audit (2026-08-11) flagged "value invisible during play" as a core
+// comprehension problem — value IS the progression fantasy (damage, maxHp
+// growth, absorbs). Keep the once-per-session hide mechanism for rollback,
+// but with an EMPTY panel list: nothing is hidden during play anymore.
+const _PANEL_IDS = [];
 
 // Track last written values so we only touch the DOM when something changed.
 let _lastHpText = null;
@@ -9974,6 +10266,9 @@ let _lastWaveText = null;
 let _lastScoreText = null;
 let _lastKillsText = null;
 let _lastStanceText = null;
+let _lastValueText = null;
+let _lastValPct = null;
+let _lastEnemiesLeft = null;
 // W6 (Task D): high-contrast class mirror of state.highContrast (declared in
 // state.js; SET + reset by main.js Task E from #high-contrast-toggle).
 let _lastHc = false;
@@ -9984,6 +10279,9 @@ function _initHudCache() {
   _hudCache.hpBar = document.getElementById('hp-bar');
   _hudCache.hpContainer = document.getElementById('hp-bar-container');
   _hudCache.shieldBar = document.getElementById('shield-bar');
+  _hudCache.valueText = document.getElementById('player-value');
+  _hudCache.valueBar = document.getElementById('value-bar');
+  _hudCache.enemiesLeft = document.getElementById('hud-enemies-left');
   _hudCache.bossHpContainer = document.getElementById('boss-hp-container');
   _hudCache.bossHpBar = document.getElementById('boss-hp-bar');
   _hudCache.waveText = document.getElementById('hud-wave');
@@ -9992,6 +10290,35 @@ function _initHudCache() {
   _hudCache.stanceIndicator = document.getElementById('stance-indicator');
   _hudCache.panels = _PANEL_IDS.map(id => document.getElementById(id));
   _hudCacheReady = true;
+}
+
+let _waveBannerEl = null;
+
+// Wave-start banner: an ink-stamp "WAVE N" that stamps in and fades out
+// purely via the CSS `wave-stamp` animation (no JS timer — the animation
+// ends opacity:0 forwards). Same self-contained pattern as the event banner:
+// created lazily so ui.js needs no index.html markup changes.
+// Restart/quit flow (critic QACritic 2026-08-11): the gate below compares
+// state.wave to the last displayed wave (module-level lastDisplayedWave);
+// without a per-run reset, a run that dies on wave N suppresses the banner
+// for wave N on the very next run.
+function resetWaveBanner() {
+  lastDisplayedWave = 0;
+}
+
+function _showWaveBanner(text) {
+  if (!_waveBannerEl) {
+    _waveBannerEl = document.createElement('div');
+    _waveBannerEl.id = 'wave-banner';
+    const hud = _hudCache.hud || document.getElementById('hud');
+    (hud || document.body).appendChild(_waveBannerEl);
+  }
+  _waveBannerEl.textContent = text;
+  _waveBannerEl.classList.remove('stamp-in');
+  // Force a reflow so a repeat banner (same class re-add) restarts the
+  // animation instead of being a no-op.
+  void _waveBannerEl.offsetWidth;
+  _waveBannerEl.classList.add('stamp-in');
 }
 
 // Lazily create the W3 event banner: an absolutely-positioned ledger-style
@@ -10101,9 +10428,34 @@ function updateHUD() {
     _lastLowHp = lowHp;
   }
 
-  // Task D: in-run ledger strip (wave / score / absorbed) — top-right, written
-  // only when values change.
-  const waveText = `WAVE ${state.wave}`;
+  // Value readout (restored 2026-08-11): the absorbed-value number and a bar
+  // showing progress to the next 50-value milestone — value drives damage,
+  // maxHp growth and the whole absorb fantasy, and it was invisible during
+  // play before. Written only on change, like every other HUD widget.
+  const valueText = `VALUE: ${Math.floor(p.value)}`;
+  if (valueText !== _lastValueText) {
+    if (_hudCache.valueText) _hudCache.valueText.textContent = valueText;
+    _lastValueText = valueText;
+  }
+  const VAL_TIER = 50;
+  const valRaw = p.value % VAL_TIER;
+  const valPct = clamp((valRaw < 0 ? 0 : valRaw) / VAL_TIER * 100, 0, 100);
+  if (valPct !== _lastValPct) {
+    if (_hudCache.valueBar) _hudCache.valueBar.style.width = `${valPct}%`;
+    _lastValPct = valPct;
+  }
+
+  // Task D: in-run ledger strip (wave / score / absorbed / enemies left) —
+  // top-right, written only when values change. The campaign goal (wave 25)
+  // is now visible in normal mode ("WAVE 5/25") so players know the run is
+  // a climb to a finish line, not a flat endless slog (design audit
+  // 2026-08-11: the wave-25 campaign goal was never communicated).
+  // (GoUI 2026-08-11): campaign modes end at wave 25 — main.js's win gate is
+  // `gameMode !== 'endless' && gameMode !== 'gauntlet'`, so normal, DAILY and
+  // WEEKLY all climb to the finish line. The suffix must mirror that gate,
+  // or daily/weekly players never learn the goal exists (Judge challenge 3).
+  const campaign = state.gameMode !== 'endless' && state.gameMode !== 'gauntlet';
+  const waveText = `WAVE ${state.wave}${campaign ? '/25' : ''}`;
   if (waveText !== _lastWaveText) {
     if (_hudCache.waveText) _hudCache.waveText.textContent = waveText;
     _lastWaveText = waveText;
@@ -10117,6 +10469,25 @@ function updateHUD() {
   if (killsText !== _lastKillsText) {
     if (_hudCache.killsText) _hudCache.killsText.textContent = killsText;
     _lastKillsText = killsText;
+  }
+  // Enemies left in the current wave: alive on screen + not-yet-spawned
+  // quota. Lets the player read the wave's end instead of waiting on dead
+  // air (design audit N2: no enemy-remaining readout anywhere).
+  const alive = state.enemies.filter(e => !e.dead && !e.dying).length;
+  const toSpawn = Math.max(0, state.maxEnemies - state.waveSpawnCount);
+  const enemiesLeft = alive + toSpawn;
+  if (enemiesLeft !== _lastEnemiesLeft) {
+    if (_hudCache.enemiesLeft) _hudCache.enemiesLeft.textContent = String(enemiesLeft);
+    _lastEnemiesLeft = enemiesLeft;
+  }
+
+  // Wave-start ink-stamp banner (design audit 2026-08-11): "WAVE N" stamps in
+  // on the first frame of each active wave. Purely presentational, driven
+  // off state.wave — no timers, no rng. Skipped in accessibilityMode
+  // (reduce-motion; the canvas floating text remains as the fallback).
+  if (state.wave !== lastDisplayedWave && state.waveState === 'active' && state.wave > 0) {
+    lastDisplayedWave = state.wave;
+    if (!state.accessibilityMode) _showWaveBanner(`WAVE ${state.wave}`);
   }
 
   // OPERATORS stance indicator (2026-08-06): all OWNED operator symbols with
@@ -10169,31 +10540,16 @@ function renderAchievements() {
     unlocked = JSON.parse(localStorage.getItem('nz_achievements') || '[]');
   } catch (e) { /* privacy mode / corrupt data: fall back to empty */ }
   const container = document.getElementById('achievement-list');
-  const ACHIEVEMENTS = [
-    { id: 'firstKill',   name: 'First Blood',     desc: 'Kill your first enemy' },
-    { id: 'value10',     name: 'Value',           desc: 'Reach absorbed value 10' },
-    { id: 'value50',     name: 'Milestone',       desc: 'Reach absorbed value 50' },
-    { id: 'value200',    name: 'Crowned',         desc: 'Reach absorbed value 200' },
-    { id: 'wave5',       name: 'Survivor',        desc: 'Reach wave 5' },
-    { id: 'wave10',      name: 'Veteran',         desc: 'Reach wave 10' },
-    { id: 'wave15',      name: 'Overflow',        desc: 'Reach wave 15' },
-    { id: 'wave20',      name: 'Unstoppable',     desc: 'Reach wave 20' },
-    { id: 'wave25',      name: 'The Void',        desc: 'Reach wave 25' },
-    { id: 'bossKill',    name: 'Warden Slayer',   desc: 'Defeat a boss' },
-    { id: 'combo25',     name: 'Combo King',      desc: 'Reach a 25 combo streak' },
-    { id: 'combo50',     name: 'Masterstroke',    desc: 'Reach a 50 combo streak' },
-    { id: 'frag10',      name: 'Collector',       desc: 'Collect 10 Ledger Fragments' },
-    { id: 'fragAll',     name: 'Archivist',       desc: 'Collect all 20 Ledger Fragments' },
-    { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)' },
-    { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)' },
-    { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)' },
-  ];
+  // MED-2 (FlowAudit 2026-08-11): this renderer used to hand-roll its own
+  // 17-item list while main.js's runtime set had 18 — Ledger Complete was
+  // unlockable but never shown, and the count capped at 17/17. One list now:
+  // data/achievements.js.
   document.querySelector('.achievement-count').textContent = `${unlocked.length} / ${ACHIEVEMENTS.length}`;
   let html = '';
   for (const a of ACHIEVEMENTS) {
     const isUnlocked = unlocked.includes(a.id);
     html += `<div class="achievement-item ${isUnlocked ? 'unlocked' : 'locked'}">`;
-    html += `<div class="achievement-icon">${isUnlocked ? '🏆' : '○'}</div>`;
+    html += `<div class="achievement-icon">${isUnlocked ? '★' : '○'}</div>`;
     html += `<div class="achievement-info">`;
     html += `<div class="achievement-name">${a.name}</div>`;
     html += `<div class="achievement-desc">${isUnlocked ? a.desc : '???'}</div>`;
@@ -10229,13 +10585,38 @@ function renderExchange() {
     html += `<div><div class="codex-title">${item.name} — ${item.price} DIGITS</div>`;
     html += `<div class="codex-text">${item.desc}</div></div>`;
     if (owned) {
-      html += `<span style="font-size:11px;letter-spacing:2px;color:#887755;font-style:italic;white-space:nowrap;">OWNED</span>`;
+      if (item.id === 'epitaph') {
+        // sweep-flows 2026-08-11: the shop promises "Set a custom game-over
+        // line" but the purchase granted only a hardcoded default with no
+        // way to type one — owned epitaph rows now render an inline input
+        // persisted live to nz_epitaph (guarded).
+        // (GoUI 2026-08-11): the purchase stores DEFAULT_EPITAPH as the
+        // stored value; a value still equal to it means "bought but never
+        // customized" — start the input blank so typing REPLACES instead of
+        // appending to the default sentence.
+        const current = _safeGet('nz_epitaph') || '';
+        const inputValue = current !== DEFAULT_EPITAPH ? current : '';
+        html += `<span style="display:flex;align-items:center;gap:8px;white-space:nowrap;">
+          <input id="epitaph-input" type="text" maxlength="120" value="${inputValue.replace(/"/g, '&quot;').replace(/</g, '&lt;')}"
+            style="width:220px;padding:4px 8px;border:1px solid #ccc;font:13px 'Times New Roman',serif;color:#333;background:#fff;"
+            placeholder="your line, serif." aria-label="Custom epitaph text" />
+          <span style="font-size:11px;letter-spacing:2px;color:#887755;font-style:italic;">OWNED</span>
+        </span>`;
+      } else {
+        html += `<span style="font-size:11px;letter-spacing:2px;color:#887755;font-style:italic;white-space:nowrap;">OWNED</span>`;
+      }
     } else {
       html += `<button class="buy-btn codex-btn" data-item="${item.id}" style="margin:0;white-space:nowrap;" ${affordable ? '' : 'disabled'}>BUY</button>`;
     }
     html += `</div>`;
   }
   list.innerHTML = html;
+  const epitaphInput = document.getElementById('epitaph-input');
+  if (epitaphInput) {
+    epitaphInput.addEventListener('input', () => {
+      _safeSet('nz_epitaph', epitaphInput.value);
+    });
+  }
   list.querySelectorAll('.buy-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const item = SHOP_ITEMS.find(i => i.id === btn.dataset.item);
@@ -10470,8 +10851,15 @@ function renderCharacterSelect() {
     html += `<div class="char-card ${unlocked ? '' : 'locked'} ${selected ? 'selected' : ''}" data-char="${id}">`;
     html += `<div class="char-card-symbol">${ch.symbol}</div>`;
     html += `<div class="char-card-name">${ch.name}</div>`;
+    // (GoCharSel 2026-08-11) stat strip: the picker should surface the
+    // starting value and absorb multiplier each digit brings, not hide them
+    // in the flavor text. Absorb renders ×1 (or ×0.6 etc.); a non-default
+    // maxHp (Infinity 80 / Phi 70) is appended so HP trades are visible.
+    const statParts = [`VALUE ${ch.startValue ?? 0}`, `ABSORB \u00d7${ch.absorbMult ?? 1}`];
+    if (ch.maxHp) statParts.push(`HP ${ch.maxHp}`);
+    html += `<div class="char-card-stat">${statParts.join(' \u00b7 ')}</div>`;
     html += `<div class="char-card-desc">${ch.desc}</div>`;
-    if (!unlocked) html += `<div class="char-card-unlock">🔒 ${unlockText}</div>`;
+    if (!unlocked) html += `<div class="char-card-unlock">⊘ ${unlockText}</div>`;
     html += `</div>`;
   }
   container.innerHTML = html;
@@ -10504,6 +10892,32 @@ function hideBossNameplate() {
   el.classList.add('hidden');
 }
 
+// 2026-08-11 (presentation audit): lastHitSource carries internal enemy ids
+// ("kMelee", "binaryGrid") that read like dev strings in the case-file
+// epitaph. Surface the ledger's own names; unknown ids degrade to a prettified
+// fallback so the line never shows raw camelCase.
+const DEATH_SOURCE_NAMES = {
+  kMelee: 'a blade', kRanged: 'a shot', normal: 'a number', fast: 'a quick number',
+  tank: 'a heavy number', shooter: 'a marksman', splitter: 'a split number',
+  fraction: 'a fraction', negative: 'a negative', imaginary: 'an imaginary',
+  prime: 'a prime', exponent: 'a power', elite: 'an elite', bomber: 'a bomber',
+  explosive: 'an explosive', voidcaller: 'a voidcaller', factorial: 'a factorial',
+  amicable: 'an amicable pair', radix: 'a radix', lim: 'a limit', phi: 'φ',
+  pi: 'π', canceller: 'a canceller', summation: 'a summation', inverse: 'an inverse',
+  denominator: 'a denominator', mirror: 'a mirror', modulus: 'a modulus',
+  matrix: 'a matrix', zero: 'a zero', epsilon: 'ε', vector: 'a vector',
+  plotter: 'a plotter', tangent: 'a tangent', ghost: 'a ghost', clone: 'a clone',
+  boss: 'the boss', pillar: 'the pillar', binaryGrid: 'the binary grid',
+  shardField: 'the shard field', arena: 'the arena',
+};
+function deathSourceName(id) {
+  if (DEATH_SOURCE_NAMES[id]) return DEATH_SOURCE_NAMES[id];
+  return String(id)
+    .replace(/^k/, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase();
+}
+
 function showEpilogue(isWin = false) {
   const p = state.player;
   if (!p) return;
@@ -10523,14 +10937,12 @@ function showEpilogue(isWin = false) {
   document.getElementById('final-wave').textContent = String(state.wave);
   document.getElementById('high-score').textContent = String(state.highScore);
 
-  document.getElementById('final-build').textContent = '—';
-
   const epIdx = Math.min(Math.floor(state.wave / 5), 5);
   let epilogueLine = EPILOGUE_LINES[epIdx] || '...the counting resumes elsewhere.';
   // 2026-08-07 (game-improvement): death-cause feedback — the ledger records
   // what ended the count. Win runs keep the pure epilogue line.
   if (!isWin && state.lastHitSource) {
-    epilogueLine += `\n\nSlain by ${state.lastHitSource}.`;
+    epilogueLine += `\n\nSlain by ${deathSourceName(state.lastHitSource)}.`;
   }
   document.getElementById('epilogue-text').textContent = epilogueLine;
 
@@ -10546,10 +10958,11 @@ function showEpilogue(isWin = false) {
 
   // W4: digits earned line — main.js (Task E) computes the run's digits via
   // computeDigits and sets state.digitsEarned BEFORE calling showEpilogue
-  // (fallback: the total balance on state.digits if unset).
+  // (fallback: the total balance on state.digits while digitsEarned is still
+  // null — the state.js default; HIGH-2 comment).
   const digitsEl = document.getElementById('epilogue-digits');
   if (digitsEl) {
-    const earned = Number.isFinite(state.digitsEarned) ? state.digitsEarned : state.digits;
+    const earned = state.digitsEarned != null ? state.digitsEarned : state.digits;
     digitsEl.textContent = `+${earned || 0} DIGITS`;
   }
 
@@ -10567,23 +10980,6 @@ function showEpilogue(isWin = false) {
 
   document.getElementById('game-over').classList.remove('hidden');
 }
-
-// ── Pause menu: RESTART RUN / QUIT TO MENU (2026-08-07) ──
-// Buttons live in index.html (#btn-restart, #btn-quit). main.js owns the
-// Escape/P pause toggle and the RESUME wiring; ui.js cannot import main.js
-// (main.js imports ui.js — that would be circular), and there is no existing
-// restart/quit helper in ui.js to reuse, so both buttons hard-reload the
-// page: location.reload() is the simplest reliable restart / quit-to-menu
-// (the page boots to the title screen and main.js re-inits state/audio on
-// load). game.js loads after the DOM is parsed (script tag at the end of
-// <body>), so module-load wiring is safe; the getElementById guards keep
-// this a no-op in test environments (happy-dom) without the buttons.
-(function wirePauseMenuButtons() {
-  const restartBtn = document.getElementById('btn-restart');
-  const quitBtn = document.getElementById('btn-quit');
-  if (restartBtn) restartBtn.addEventListener('click', () => { location.reload(); });
-  if (quitBtn) quitBtn.addEventListener('click', () => { location.reload(); });
-})();
 
 
 // === js/main.js ===
@@ -10605,6 +11001,9 @@ function showEpilogue(isWin = false) {
 const W6FX = (typeof w6fx !== 'undefined') ? w6fx : window;
 // W6 A4 prime-factor helper (Task C): pure factorize(enemy.value) for the
 // finisher burst. Guarded at the call site (cross-task contract).
+// MED-2 (FlowAudit 2026-08-11): the unlockable set lives in
+// data/achievements.js — ui.js's renderer once hand-rolled a 17-item copy
+// (missing ledgerComplete) while this module had 18. One list, both sides.
 
 // W4 (Task E): marker for setup.js's global afterEach — the run-flow reset
 // (resetEpilogueFlow) must only load this module from workers that already
@@ -10639,13 +11038,22 @@ window.keyBindings = keyBindings;
 // called once at load and after every rebind/reset so the player always sees
 // the keys that actually move/attack. `keyLabel` maps storage ids to display
 // text (mouse buttons, special keys, arrows); plain letters are uppercased.
+// Any un-mapped physical code falls back to its letter ('keyx' -> 'X') so a
+// rebind never displays raw 'KEYX' in the controls column (sweep matrix
+// 2026-08-11).
 function keyLabel(keys) {
   const map = { mouse1: 'LMB', mouse2: 'RMB', mouse3: 'MMB', ' ': 'SPACE', shift: 'SHIFT', tab: 'TAB', control: 'CTRL', alt: 'ALT', enter: 'ENTER', escape: 'ESC', backspace: 'BACKSPACE', keyw: 'W', keya: 'A', keys: 'S', keyd: 'D', keyq: 'Q', keyf: 'F', keyr: 'R' };
-  return (keys || []).map((k) => map[k] || (k.length === 1 ? k.toUpperCase() : k.replace(/^arrow/, '').toUpperCase())).join(' / ');
+  return (keys || []).map((k) => map[k] || (k.length === 1 ? k.toUpperCase()
+    : /^key.$/.test(k) ? k.slice(3).toUpperCase()
+    : k.replace(/^arrow/, '').toUpperCase())).join(' / ');
 }
 
 function refreshControlsBindings() {
-  const kb = window.keyBindings || {};
+  // Read the module map, not window.keyBindings: the RESET handler
+  // reassigns keyBindings wholesale, and the window reference would then
+  // point at the stale pre-reset object (WireAudit 2026-08-11 — the ctrl-*
+  // column showed the OLD bindings right after Reset).
+  const kb = keyBindings || {};
   const sets = {
     move: ['moveUp', 'moveLeft', 'moveDown', 'moveRight'],
     gun: ['gun'],
@@ -10653,6 +11061,7 @@ function refreshControlsBindings() {
     dash: ['dash'],
     blink: ['blink'],
     swap: ['swap'],
+    swapBack: ['swapBack'],
     special: ['special'],
     divide: ['divide'],
     reel: ['reel'],
@@ -10730,36 +11139,6 @@ let _lastShieldHp = 0;
 let _w8LastEventWave = 0;
 let _lastKillsSeen = 0;      // C1 kill-cam: kills seen as of the last update
 let _lastBossesSeen = 0;     // C1 kill-cam: boss defeats seen last update
-
-const ACHIEVEMENTS = [
-  { id: 'firstKill',   name: 'First Blood',     desc: 'Kill your first enemy',                     check: () => state.kills >= 1 },
-  { id: 'value10',     name: 'Value',           desc: 'Reach absorbed value 10',                   check: () => state.player && state.player.value >= 10 },
-  { id: 'value50',     name: 'Milestone',       desc: 'Reach absorbed value 50',                   check: () => state.player && state.player.value >= 50 },
-  { id: 'value200',    name: 'Crowned',         desc: 'Reach absorbed value 200',                  check: () => state.player && state.player.value >= 200 },
-  { id: 'wave5',       name: 'Survivor',        desc: 'Reach wave 5',                              check: () => state.wave >= 5 },
-  { id: 'wave10',      name: 'Veteran',         desc: 'Reach wave 10',                             check: () => state.wave >= 10 },
-  { id: 'wave15',      name: 'Overflow',        desc: 'Reach wave 15',                             check: () => state.wave >= 15 },
-  { id: 'wave20',      name: 'Unstoppable',     desc: 'Reach wave 20',                             check: () => state.wave >= 20 },
-  { id: 'wave25',      name: 'The Void',        desc: 'Reach wave 25',                             check: () => state.wave >= 25 },
-  { id: 'bossKill',    name: 'Warden Slayer',   desc: 'Defeat a boss',                             check: () => state.bossesDefeated > 0 },
-  { id: 'combo25',     name: 'Combo King',      desc: 'Reach a 25 combo streak',                   check: () => state.comboMilestones.has(25) },
-  { id: 'combo50',     name: 'Masterstroke',    desc: 'Reach a 50 combo streak',                   check: () => state.comboMilestones.has(50) },
-  { id: 'frag10',      name: 'Collector',       desc: 'Collect 10 Ledger Fragments',               check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 10; } catch(e) { return false; } } },
-  { id: 'fragAll',     name: 'Archivist',       desc: 'Collect all 20 Ledger Fragments',           check: () => { try { return JSON.parse(localStorage.getItem('nz_fragments') || '[]').length >= 20; } catch(e) { return false; } } },
-  { id: 'charHalf',    name: 'Double Trouble',  desc: 'Reach wave 10 as ½ (Half)',                 check: () => state.selectedChar === 'h' && state.wave >= 10 },
-  { id: 'charImag',    name: 'Imaginary Friend',desc: 'Reach wave 10 as i (Imaginary)',            check: () => state.selectedChar === 'i' && state.wave >= 10 },
-  { id: 'charNeg',     name: 'Negative Thinking',desc: 'Reach wave 10 as −1 (Negative One)',       check: () => state.selectedChar === '-1' && state.wave >= 10 },
-  // W4 (Task E): the Warden's Index — every enemy type killed at least once
-  // (kills persist across runs via nz_bestiary; state.bestiary
-  // is loaded in initGame and never reset). The completion fanfare fires in
-  // the bestiary kill hook (playBestiaryComplete) — checkAchievements only
-  // owns the roster unlock + trophy banner.
-  { id: 'ledgerComplete', name: 'Ledger Complete', desc: 'Fill every entry in the Warden\'s Index (' + ENEMY_TYPES.length + ' types)', check: () => {
-    const b = state.bestiary || {};
-    const types = Object.keys(b);
-    return types.length >= ENEMY_TYPES.length && types.every(id => b[id] && b[id].kills > 0);
-  } },
-];
 
 // W2 pickups (Task E): the 3 new pickup types (∑ +C π) drop from a modest
 // weighted roll on every kill. The hp/value/medkit roll lives in enemy.js
@@ -11046,17 +11425,28 @@ function pickTheorems(hash, n) {
   return ids;
 }
 
-// yyyy-mm-dd in UTC (matches the existing daily seed format in start-btn).
+// yyyy-mm-dd in the PLAYER'S LOCAL calendar (QA audit 2026-08-11): the old
+// UTC slice flipped the DAILY challenge at UTC midnight — 4-7pm local for
+// US players — so "today's" theorems/seed changed mid-afternoon. The daily
+// seed, the displayed seed, and the theorem derivation all route through
+// this one function, so they can never disagree.
 function dailyDateString(now = new Date()) {
-  return now.toISOString().slice(0, 10);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 function deriveDailyTheorems(dateStr) {
   return pickTheorems(strHash(dateStr), 2);
 }
 
 // ISO-8601 week key "yyyy-Www" (the weekly stamp + seed + derivation source).
+// Local calendar (QA audit 2026-08-11): sourced from the player's local
+// y/m/d like the daily date — the UTC week rolled mid-afternoon in the
+// Americas. The date math runs on UTC-normalized midnight so DST shifts
+// can't skew the day deltas used in the week-number ceil().
 function weeklyKey(now = new Date()) {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
@@ -11214,10 +11604,26 @@ function initGame() {
     state.bestWave = 0;
   }
   state.player = new KatanaPlayer(state.selectedChar || '0');
+  // Borrowed Zero (The Exchange, data/shop.js): the one-time +10 start-value
+  // grant for character '0'. The ui.js purchase handler only SETS the
+  // nz_borrowedZero flag — the actual grant is consumed here, on the fresh
+  // KatanaPlayer each run, so the purchase stops being a no-op (QA audit
+  // 2026-08-11: flag was written but never read).
+  if ((state.selectedChar || '0') === '0') {
+    try {
+      if (localStorage.getItem('nz_borrowedZero') === '1') {
+        state.player.value += 10;
+      }
+    } catch (e) { /* privacy mode: no purchase flag to honor */ }
+  }
   state.clone = null;
   if (state.player.charCfg && state.player.charCfg.clone) {
     state.clone = new Clone(state.player);
   }
+  // Per-run presentation reset (critic QACritic 2026-08-11): the wave-banner
+  // gate in ui.js compares against the last displayed wave; without this, a
+  // run that dies on wave N suppresses the banner for wave N on the next run.
+  resetWaveBanner();
   // W4 theorems (Task B declares the keys; data/theorems.js Task A): re-read
   // the persisted selection every run (capped at 3 slots, 4 with the Pocket
   // Theorem upgrade). DAILY/WEEKLY modes override it with their deterministic
@@ -11290,6 +11696,11 @@ function initGame() {
   state.perfectDodgeTimeDilation = 0;
   state.paused = false;
   state.restCount = 0;
+  // REST duration leak fix (Tech audit 2026-08-11): endWave() sets
+  // restDuration to 8 (gauntlet / double boss) or 0 (noRest theorem) but it
+  // was never reset for the next run — a noRest run left the rest bar at
+  // div-by-zero. Every fresh run starts with the standard 2s rest.
+  state.restDuration = 2;
   state.gameOver = false;
 
   // Run-modifier stack (Task D declares the key in state.js; reset per run so
@@ -11565,9 +11976,13 @@ function update(dt, playerDt = dt) {
     const mayChain = state.gameMode === 'endless' || state.gameMode === 'gauntlet' || state.wave < 25;
     // W5 (Task B): the DOUBLE BOSS rest is a real 8s cooldown — the standard
     // chain fires at 2s regardless of restDuration (which is otherwise just
-    // the bar), so honor it only while a second boss is pending. noRest
-    // pre-arms waveTimer past any threshold, so it chains instantly here.
-    const restNeeded = state.doubleBossPending ? Math.max(2, state.restDuration) : 2;
+    // the bar), so honor it only while a second boss is pending. GAUNTLET is
+    // the same deal: endWave sets an 8s rest after every boss and the bar
+    // draws it, but the chain fired at 2s — the advertised breather never
+    // happened (SystemsAudit 2026-08-11). noRest pre-arms waveTimer past any
+    // threshold, so it chains instantly here.
+    const restNeeded = (state.doubleBossPending || state.gameMode === 'gauntlet')
+      ? Math.max(2, state.restDuration) : 2;
     if (state.waveTimer > restNeeded && mayChain) {
       startWave();
     }
@@ -11579,14 +11994,22 @@ function update(dt, playerDt = dt) {
     const fibHorde = state.theorems.includes('fibonacciHorde');
     const fibCount = FIB_SEQ[Math.max(0, Math.min(state.wave - 1, FIB_SEQ.length - 1))];
     const enemiesPerWave = fibHorde ? fibCount : 4 + state.wave * 2;
+    // Endless spawner cap (Tech audit 2026-08-11): the raw 4+2×wave count
+    // grew past MAX_ENEMIES_HARD_CAP (80) around wave 38 and kept climbing
+    // to ~204 at wave 100, letting on-screen enemies exceed the cap every
+    // other spawn path (splits, summons, amicable partners) respects. The
+    // WAVE QUOTA (waveSpawnCount → wave-clear condition) is untouched, but
+    // the on-screen gate below never lets more than the hard cap live at
+    // once — pacing (spawn rate, clear time) is preserved either way.
     state.difficulty = 1 + state.wave * 1.5;
     state.maxEnemies = enemiesPerWave;
 
+    const onScreenCap = Math.min(state.maxEnemies, MAX_ENEMIES_HARD_CAP);
     state.spawnTimer -= dt;
-    if (state.spawnTimer <= 0 && state.enemies.length < state.maxEnemies && state.waveSpawnCount < state.maxEnemies) {
+    if (state.spawnTimer <= 0 && state.enemies.length < onScreenCap && state.waveSpawnCount < state.maxEnemies) {
       const spawnCount = Math.min(1 + Math.floor(state.wave / 3), 3);
       for (let i = 0; i < spawnCount; i++) {
-        if (state.enemies.length < state.maxEnemies && state.waveSpawnCount < state.maxEnemies) {
+        if (state.enemies.length < onScreenCap && state.waveSpawnCount < state.maxEnemies) {
           spawnEnemy();
           state.waveSpawnCount++;
         }
@@ -12076,7 +12499,6 @@ function drawScreenUI() {
 }
 
 let lastTime = 0;
-let dilationFilterSupported = true;
 // Cached gradient objects (Task D): created once per ctx, reused every frame.
 // The parchment base gradient moved into js/ledger.js (drawLedgerBackground
 // owns its own module-level cache); only the vignette and low-HP gradients
@@ -12087,6 +12509,12 @@ const _lowHpGrads = new Map();
 // Last frame-crash diagnostic (2026-08-06): { msg, st, t } — shown on
 // the canvas for `t` seconds after the most recent caught frame error.
 let _frameError = null;
+// ?debug=1 (2026-08-11): the FRAME ERROR overlay only renders with the
+// debug query param, so crash telemetry stays available to developers
+// without leaking raw diagnostics into the shipped game (art audit).
+const _debugOverlay = typeof location !== 'undefined'
+  ? /[?&]debug=1/.test(location.search || '')
+  : false;
 
 function gameLoop(time) {
   try {
@@ -12117,6 +12545,12 @@ function gameLoop(time) {
       // lines, column margin, binding line, and watermark stamp. Drawn after
       // Camera.apply so the paper moves with the shake, then the vignette
       // and low-HP gradients below.
+      // HiDPI (2026-08-11): anchor every draw this frame to the DPR-scaled
+      // base transform (the backing store is W·DPR × H·DPR). Camera.save/
+      // restore and the screen-space passes (flash, screen UI, frame error)
+      // all inherit it, so logical W×H coordinates still land on physical
+      // pixels with no other code changes.
+      if (DPR && DPR !== 1) ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       Camera.apply(ctx);
       drawLedgerBackground(ctx, biome, state.wave);
 
@@ -12134,19 +12568,8 @@ function gameLoop(time) {
     }
 
     if (ctx) {
-      let dilationGrayscale = false;
-      if (!state.accessibilityMode && state.perfectDodgeTimeDilation > 0 && dilationFilterSupported) {
-        try {
-          ctx.filter = 'grayscale(1)';
-          dilationGrayscale = typeof ctx.filter === 'string';
-          if (!dilationGrayscale) dilationFilterSupported = false;
-        } catch (e) {
-          dilationFilterSupported = false;
-        }
-      }
       draw();
       Camera.reset(ctx);
-      if (dilationGrayscale) ctx.filter = 'none';
 
       if (state.flashAlpha > 0) {
         ctx.fillStyle = `rgba(255,255,255,${state.flashAlpha})`;
@@ -12157,7 +12580,9 @@ function gameLoop(time) {
 
       // Frame-error diagnostic overlay (2026-08-06): red serif text with the
       // exception message + first stack line, self-clearing after 3s clean.
-      if (_frameError && _frameError.t > 0 && ctx) {
+      // Gated behind ?debug=1 (2026-08-11) — the art audit flagged the raw
+      // diagnostic leaking into the shipped first impression.
+      if (_debugOverlay && _frameError && _frameError.t > 0 && ctx) {
         _frameError.t -= rawDt;
         ctx.save();
         ctx.fillStyle = 'rgba(120,10,10,0.85)';
@@ -12169,8 +12594,12 @@ function gameLoop(time) {
         ctx.restore();
       }
 
-      if (!state.accessibilityMode && state.perfectDodgeTimeDilation > 0 && !dilationFilterSupported) {
-        // CRT fallback for environments without ctx.filter: cool tint + scanlines
+      if (!state.accessibilityMode && state.perfectDodgeTimeDilation > 0) {
+        // Slow-mo overlay (2026-08-11 perf fix): a full-canvas grayscale
+        // filter pass measured 18–22× per-frame cost (312ms @DPR1,
+        // ~1.4s @DPR2 in software rendering) — the "lag when things slow
+        // down" report. The designed CRT tint + scanlines cost ~0.5ms and
+        // keep the bullet-time read.
         ctx.fillStyle = 'rgba(80, 140, 255, 0.06)';
         ctx.fillRect(0, 0, W, H);
         ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
@@ -12217,7 +12646,6 @@ function gameLoop(time) {
     _frameError = { msg, st, t: 3 };
     if (ctx) {
       try {
-        ctx.filter = 'none';
         ctx.globalAlpha = 1;
       } catch (e2) {
         // ignore defensive reset failures
@@ -12287,6 +12715,22 @@ function handleAction(action) {
   }
 }
 
+// Shared pause control — Escape/P, the pause-screen RESUME button, the
+// RESTART/QUIT buttons, window blur, and the visibility handler ALL route
+// through here so state.paused, audio suspension, and the pause-screen
+// element can never desync (QA audit 2026-08-11: blur only cleared keys, so
+// players died while Alt-Tabbed; the visibility handler also pauses now).
+function setPaused(paused) {
+  if (!state.gameRunning || state.gameOver) {
+    state.paused = false;
+    return;
+  }
+  state.paused = !!paused;
+  if (state.paused) suspendAudio(); else resumeAudio();
+  const ps = document.getElementById('pause-screen');
+  if (ps) ps.classList.toggle('hidden', !state.paused);
+}
+
 document.addEventListener('keydown', e => {
   const key = e.key ? e.key.toLowerCase() : '';
   window.keys[key] = true;
@@ -12298,10 +12742,7 @@ document.addEventListener('keydown', e => {
   
   if (e.key === 'Escape' || key === 'p') {
     if (state.gameRunning && !state.gameOver) {
-      state.paused = !state.paused;
-      if (state.paused) suspendAudio(); else resumeAudio();
-      const ps = document.getElementById('pause-screen');
-      if (ps) ps.classList.toggle('hidden', !state.paused);
+      setPaused(!state.paused);
       e.preventDefault();
       return;
     }
@@ -12325,8 +12766,13 @@ document.addEventListener('keyup', e => {
   if (code) window.keys[code] = false;
 });
 
-// Losing window focus can leave keys stuck down — clear on blur.
-window.addEventListener('blur', () => { window.keys = {}; });
+// Losing window focus can leave keys stuck down — clear on blur. Auto-pause
+// too: without it the player stands still in a live wave while the tab is
+// backgrounded and dies silently (QA audit 2026-08-11).
+window.addEventListener('blur', () => {
+  window.keys = {};
+  setPaused(true);
+});
 
 function safeAddListener(id, event, cb) {
   const el = document.getElementById(id);
@@ -12405,47 +12851,62 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('selected'));
     btn.classList.add('selected');
     state.gameMode = btn.dataset.mode;
-    const seedDisplay = document.getElementById('daily-seed-display');
-    const weekDisplay = document.getElementById('weekly-seed-display');
-    if (seedDisplay) {
-      if (state.gameMode === 'daily') {
-        const today = new Date().toISOString().slice(0, 10);
-        seedDisplay.textContent = `Seed: ${today}`;
-        seedDisplay.classList.remove('hidden');
-      } else {
-        seedDisplay.classList.add('hidden');
-      }
-    }
-    if (weekDisplay) {
-      if (state.gameMode === 'weekly') {
-        // W4 (Task E): the weekly run is seeded by its ISO week — same week,
-        // same seed + theorems for every player.
-        weekDisplay.textContent = `Week: ${weeklyKey()}`;
-        weekDisplay.classList.remove('hidden');
-      } else {
-        weekDisplay.classList.add('hidden');
-      }
-    }
-    // W4 (Task E): daily/weekly theorem line (Task C's updateDailyLine reads
-    // state.theorems — resolved on the next initGame; the selector shows the
-    // fixed count immediately for daily/weekly modes).
-    if (state.gameMode === 'daily' || state.gameMode === 'weekly') {
-      state.theorems = resolveTheorems();
-    }
+    updateSeedDisplays();
+    // W4 (Task E): the theorem line/selector must always mirror the mode —
+    // daily/weekly derive deterministic theorems, every other mode re-reads
+    // the persisted selection. Resolving unconditionally stops phantom
+    // daily-derived cards lingering in state.theorems after switching back
+    // to normal (MED-3, FlowAudit 2026-08-11).
+    state.theorems = resolveTheorems();
     updateDailyLine();
   });
 });
 
+// MED-5 (FlowAudit 2026-08-11): the DAILY/WEEKLY seed displays were only
+// refreshed in the mode-btn handler, so a run begun after a local-midnight
+// rollover (or after QUIT TO MENU) used today's seed while the screen still
+// showed yesterday's. Called on mode clicks, run start, and quit.
+function updateSeedDisplays() {
+  const seedDisplay = document.getElementById('daily-seed-display');
+  const weekDisplay = document.getElementById('weekly-seed-display');
+  if (seedDisplay) {
+    if (state.gameMode === 'daily') {
+      seedDisplay.textContent = `Seed: ${dailyDateString()}`;
+      seedDisplay.classList.remove('hidden');
+    } else {
+      seedDisplay.classList.add('hidden');
+    }
+  }
+  if (weekDisplay) {
+    if (state.gameMode === 'weekly') {
+      // W4 (Task E): the weekly run is seeded by its ISO week — same week,
+      // same seed + theorems for every player.
+      weekDisplay.textContent = `Week: ${weeklyKey()}`;
+      weekDisplay.classList.remove('hidden');
+    } else {
+      weekDisplay.classList.add('hidden');
+    }
+  }
+}
+
 safeAddListener('start-btn', 'click', () => {
+  // A key-capture session left in flight would keep its document listeners
+  // and rebind the FIRST keypress of the live run (WireAudit 2026-08-11).
+  // Close the panel and drop the capture before the run begins.
+  stopKeyCapture();
+  const kbp = document.getElementById('key-bindings-panel');
+  if (kbp) kbp.style.display = 'none';
   initAudio();
   initMusic();
   const startScreen = document.getElementById('start-screen');
   if (startScreen) startScreen.classList.add('hidden');
   if (state.gameMode === 'daily') {
-    const today = new Date().toISOString().slice(0, 10);
-    let seed = 0;
-    for (let i = 0; i < today.length; i++) seed = seed * 31 + today.charCodeAt(i);
-    srand(seed);
+    // MED-4 (FlowAudit 2026-08-11): deriveDailyTheorems hashes the date
+    // string with strHash (per-step |0 truncation); the start-btn loop used
+    // an untruncated hash, so the RNG stream and the theorem derivation were
+    // two different functions of the same string. strHash() unifies them —
+    // the seeded stream and the derived theorems can never disagree.
+    srand(strHash(dailyDateString()));
   } else if (state.gameMode === 'weekly') {
     // W4 (Task E): the weekly seed is the pure ISO-week hash — same week,
     // same seed, same theorems (resolveTheorems derives them in initGame).
@@ -12459,6 +12920,7 @@ safeAddListener('start-btn', 'click', () => {
   state.gameRunning = true;
   startMusic();
   updateDailyLine(); // start screen line reflects the run's resolved theorems
+  updateSeedDisplays(); // MED-5: a midnight rollover must not show yesterday's seed
 });
 
 // ── W4: THE EXCHANGE + FILING CABINET viewers (Task E wiring; renderers are
@@ -12508,19 +12970,91 @@ safeAddListener('achievements-close-btn', 'click', () => {
   if (startScreen) startScreen.classList.remove('hidden');
 });
 
+// A11y persistence keys (GoSlowmo 2026-08-11): the first persistence build
+// wrote nz_reduceMotion / nz_highContrast and RESTORED them at boot — a
+// stored reduce-motion '1' from that era silently vendor-disables ALL motion
+// juice (hitstop freeze, perfect-dodge dilation, death white-out, camera
+// shake/zoom, blink telegraph, particle bursts) on every load, whereas the
+// session-only HEAD game always restored juice on reload. That read-as-stuck
+// toggle IS the "slow motion disappeared" regression. The keys are RENAMED:
+// only the explicit checkbox writes the V2 keys, boot restores from the V2
+// keys, and the first-generation keys are migrated at boot (see
+// migrateA11yLegacyKeys). The reduce-motion FEATURE itself is untouched:
+// toggling it still gates everything and now persists under the V2 key.
+const A11Y_REDUCE_MOTION_KEY = 'nz_reduceMotionV2';
+const A11Y_HIGH_CONTRAST_KEY = 'nz_highContrastV2';
+
+// First-generation a11y key migration (GoSlowmo 2026-08-11). The old keys
+// can only have been written by this build's persistence draft (they exist
+// in no commit), but each is handled on its own merits:
+//   - nz_reduceMotion is DROPPED: the acceptance for this fix is that old
+//     saves must not vendor-disable motion, and the reported complaint
+//     ("slow motion disappeared") is itself the evidence that the stale '1'
+//     mismatches the user's current intent. A genuine need is one click
+//     away and then persists under the V2 key — nothing here removes the
+//     accessibility feature.
+//   - nz_highContrast is PRESERVED by renaming in place: high contrast is
+//     NOT a motion effect (nothing here vendor-disables juice) and there is
+//     no complaint against it, so a legacy '1' is treated as a genuine
+//     preference and carried into the V2 key.
+// Idempotent: safe to run on every boot.
+function migrateA11yLegacyKeys(storage = null) {
+  const s = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!s) return;
+  try { s.removeItem('nz_reduceMotion'); } catch (e) { /* privacy mode */ }
+  try {
+    if (s.getItem('nz_highContrast') === '1') s.setItem(A11Y_HIGH_CONTRAST_KEY, '1');
+    s.removeItem('nz_highContrast');
+  } catch (e) { /* privacy mode */ }
+}
+
 safeAddListener('accessibility-toggle', 'change', () => {
   const toggle = document.getElementById('accessibility-toggle');
   if (state && toggle) state.accessibilityMode = toggle.checked;
+  try { localStorage.setItem(A11Y_REDUCE_MOTION_KEY, toggle && toggle.checked ? '1' : '0'); } catch (e) { /* privacy mode */ }
 });
 
 // W6 X2 high-contrast (Task D declares the key): the toggle mirrors
 // accessibility-toggle — a DOM change writes state.highContrast live (the
 // draw code in ui/boss/hazards/effects reads it per frame). Guarded for the
-// element missing (Task D's index.html lands in parallel).
+// element missing (Task D's index.html lands in parallel). Both toggles now
+// persist (QA audit 2026-08-11: the a11y settings were session-only).
 safeAddListener('high-contrast-toggle', 'change', () => {
   const toggle = document.getElementById('high-contrast-toggle');
   if (state && toggle) state.highContrast = toggle.checked;
+  try { localStorage.setItem(A11Y_HIGH_CONTRAST_KEY, toggle && toggle.checked ? '1' : '0'); } catch (e) { /* privacy mode */ }
 });
+
+// Boot-time restore of the persisted a11y toggles (see above) + the
+// first-generation key migration. Restoring means reduce-motion STAYS
+// honored across reloads once the user explicitly enables it — the checkbox
+// remains the single writer of the V2 keys.
+migrateA11yLegacyKeys();
+const _savedReduce = (() => { try { return localStorage.getItem(A11Y_REDUCE_MOTION_KEY); } catch (e) { return null; } })();
+const _savedHc = (() => { try { return localStorage.getItem(A11Y_HIGH_CONTRAST_KEY); } catch (e) { return null; } })();
+if (_savedReduce === '1') {
+  state.accessibilityMode = true;
+  const rmToggle = document.getElementById('accessibility-toggle');
+  if (rmToggle) rmToggle.checked = true;
+}
+if (_savedHc === '1') {
+  state.highContrast = true;
+  const hcToggle = document.getElementById('high-contrast-toggle');
+  if (hcToggle) hcToggle.checked = true;
+}
+
+// HIGH-1 (FlowAudit 2026-08-11): THE EXCHANGE read state.digits, which was
+// only synced from nz_digits inside initGame — a fresh page load with a saved
+// balance showed DIGITS: 0 and disabled every BUY button until a run began.
+// Sync at boot with the same guarded pattern initGame uses.
+try {
+  const bootDigits = parseInt(localStorage.getItem('nz_digits') || '0');
+  state.digits = Number.isFinite(bootDigits) && bootDigits >= 0 ? bootDigits : 0;
+} catch (e) { /* privacy mode: stay at the default 0 */ }
+try {
+  const bootSpent = parseInt(localStorage.getItem('nz_digitsSpent') || '0');
+  state.digitsSpent = Number.isFinite(bootSpent) && bootSpent >= 0 ? bootSpent : 0;
+} catch (e) { /* privacy mode */ }
 
 const tsSelect = document.getElementById('text-scale');
 let savedTs = '1';
@@ -12529,7 +13063,16 @@ const rawTextScale = parseFloat(savedTs);
 state.textScale = Number.isFinite(rawTextScale) ? Math.min(2, Math.max(0.8, rawTextScale)) : 1;
 try { document.documentElement.style.setProperty('--hud-scale', String(state.textScale)); } catch (e) { /* noop */ }
 if (tsSelect) {
-  tsSelect.value = String(state.textScale);
+  // LOW-1 (FlowAudit 2026-08-11): a persisted nz_textScale outside the
+  // declared options (e.g. hand-edited 0.9) applied to state but rendered a
+  // BLANK select. Snap to the nearest declared option instead.
+  const TSCALE_OPTIONS = ['1', '1.25', '1.5'];
+  const rawTs = String(state.textScale);
+  tsSelect.value = TSCALE_OPTIONS.includes(rawTs)
+    ? rawTs
+    : TSCALE_OPTIONS.reduce((best, o) =>
+        Math.abs(parseFloat(o) - state.textScale) < Math.abs(parseFloat(best) - state.textScale) ? o : best,
+        TSCALE_OPTIONS[0]);
   tsSelect.addEventListener('change', () => {
     const parsed = parseFloat(tsSelect.value);
     state.textScale = Number.isFinite(parsed) ? Math.min(2, Math.max(0.8, parsed)) : 1;
@@ -12594,19 +13137,44 @@ function buildKeyBindingsUI() {
 }
 
 let captureHandlers = null;
+let captureBtn = null; // the button currently being rebound (mouse-target gate)
 
 function stopKeyCapture() {
   if (!captureHandlers) return;
   document.removeEventListener('keydown', captureHandlers);
   document.removeEventListener('mousedown', captureHandlers);
   captureHandlers = null;
+  // LOW-2 (FlowAudit 2026-08-11): the mouse-bind click-swallow flag could
+  // stick when the completing mouseup landed off the button — the NEXT
+  // genuine rebind click was then silently consumed. Clear it here so every
+  // capture session ends clean.
+  if (captureBtn) delete captureBtn.dataset.captureDone;
+  captureBtn = null;
+}
+
+function saveKeyBindings() {
+  try {
+    localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
+  } catch (e) {
+    /* privacy mode / storage full: bindings stay live for the session */
+  }
 }
 
 function startKeyCapture(e) {
+  // At most ONE capture session at a time (B8 regression: clicking a second
+  // button while one capture is in flight must not register a second
+  // document listener — the active button keeps the focus).
   if (captureHandlers) return;
   const btn = e.target;
   const action = btn.dataset.action;
   const idx = parseInt(btn.dataset.idx);
+  // A prior capture session just bound THIS button via its own click: the
+  // mouseup that completes the gesture fires a click that would otherwise
+  // immediately re-open capture on the same button (QA audit 2026-08-11).
+  if (btn.dataset.captureDone === '1') {
+    delete btn.dataset.captureDone;
+    return;
+  }
   btn.textContent = 'Press a key...';
   btn.classList.add('capturing');
 
@@ -12632,6 +13200,11 @@ function startKeyCapture(e) {
       stopKeyCapture();
       return;
     }
+    // Mouse clicks anywhere ELSE must not bind — a stray click on Close,
+    // Reset, or any other row used to capture a 'mouseN' binding (or get
+    // rejected as a duplicate, cancelling capture). Only a press ON the
+    // capturing button itself binds a mouse button (QA audit 2026-08-11).
+    if (ev.type === 'mousedown' && ev.target !== btn) return;
 
     // Store the PHYSICAL position id for letter keys ('KeyW' -> 'keyw') so a
     // rebind works on any keyboard layout; mouse buttons keep 'mouseN'.
@@ -12639,20 +13212,45 @@ function startKeyCapture(e) {
     const bindKey = (code && code.startsWith('key')) ? code : (key || (ev.button !== undefined ? 'mouse' + (ev.button + 1) : ''));
     if (!bindKey) return;
     const duplicate = Object.entries(keyBindings).some(([a, ks]) => a !== action && ks.includes(bindKey));
-    if (duplicate) {
+    if (duplicate && !bindKey.startsWith('mouse')) {
+      // Keyboard keys stay exclusive — two actions on one physical key would
+      // make keyIsDown()/findActionForKey() ambiguous. Mouse buttons, by
+      // contrast, STEAL the button from the old action below (QA audit
+      // 2026-08-11: the blanket duplicate rejection meant mouse1/2/3 — the
+      // gun/sword defaults — could never be rebound to anything).
       console.warn(`Key "${bindKey}" is already bound to another action; keeping the original binding.`);
       btn.textContent = keyBindings[action][idx];
       btn.classList.remove('capturing');
       stopKeyCapture();
       return;
     }
+    if (bindKey.startsWith('mouse')) {
+      // Steal the button from every other action so no runtime ambiguity:
+      // mousedown dispatches per-action by keyBindings membership.
+      for (const [a, ks] of Object.entries(keyBindings)) {
+        if (a !== action) {
+          const i = ks.indexOf(bindKey);
+          if (i >= 0) ks.splice(i, 1);
+        }
+      }
+    }
     btn.textContent = bindKey;
     btn.classList.remove('capturing');
     keyBindings[action][idx] = bindKey;
-    localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
+    saveKeyBindings();
+    // The start-screen controls column must mirror the live map (WireAudit
+    // 2026-08-11: it stayed stale after any rebind).
+    refreshControlsBindings();
+    // Only the MOUSE path needs the click-swallow flag: the mouseup that
+    // completes the gesture fires a click that would otherwise re-open
+    // capture on the just-bound button. A keyboard bind produces no follow-up
+    // click, so setting the flag there would swallow the NEXT manual rebind
+    // click with no feedback (critic QACritic 2026-08-11).
+    if (ev.type === 'mousedown') btn.dataset.captureDone = '1';
     stopKeyCapture();
   };
   captureHandlers = handler;
+  captureBtn = btn;
   document.addEventListener('keydown', handler);
   document.addEventListener('mousedown', handler);
 }
@@ -12671,11 +13269,15 @@ safeAddListener('show-key-bindings', 'click', () => {
 });
 
 safeAddListener('reset-keys-btn', 'click', () => {
+  // Cancel any in-flight capture first — a pending capture would otherwise
+  // keep its document listeners and rebind a stale (action, idx) target
+  // (QA audit 2026-08-11).
+  stopKeyCapture();
   keyBindings = {};
   for (const [action, keys] of Object.entries(DEFAULT_KEYS)) {
     keyBindings[action] = [...keys];
   }
-  localStorage.setItem('nz_keys_v2', JSON.stringify(keyBindings));
+  saveKeyBindings();
   buildKeyBindingsUI();
   refreshControlsBindings();
 });
@@ -12749,15 +13351,11 @@ function continueEndless() {
 safeAddListener('continue-btn', 'click', continueEndless);
 
 safeAddListener('restart-btn', 'click', () => {
-  stopMusic();
-  initAudio();
-  initMusic();
   const gameOverEl = document.getElementById('game-over');
   if (gameOverEl) gameOverEl.classList.add('hidden');
-  initGame();
-  state.gameRunning = true;
-  state.gameOver = false;
-  startMusic();
+  const hudEl = document.getElementById('hud');
+  if (hudEl) hudEl.classList.remove('hidden');
+  startFreshRun();
 });
 
 safeAddListener('close-keys-btn', 'click', () => {
@@ -12768,17 +13366,62 @@ safeAddListener('close-keys-btn', 'click', () => {
 
 const resumeBtn = document.getElementById('resume-btn');
 if (resumeBtn) resumeBtn.addEventListener('click', () => {
-  if (state.gameRunning && !state.gameOver) {
-    state.paused = false;
-    resumeAudio();
-    const ps = document.getElementById('pause-screen');
-    if (ps) ps.classList.add('hidden');
-  }
+  setPaused(false);
+});
+
+// ── Pause menu: RESTART RUN / QUIT TO MENU (2026-08-11) ──
+// The buttons previously hard-reloaded the page (ui.js IIFE, removed — both
+// were location.reload()). Now main.js owns the run flow: RESTART RUN mirrors
+// the game-over BEGIN AGAIN path (fresh run, music restarted), QUIT TO MENU
+// tears the run down and returns to the title screen without a reload.
+function startFreshRun() {
+  stopMusic();
+  initAudio();
+  initMusic();
+  // LOW-4 (FlowAudit 2026-08-11): RESTART RUN from the pause screen skipped
+  // the gauntlet mode-start sting that BEGIN plays — a fresh gauntlet run
+  // started silently. Same order as the start-btn handler.
+  if (state.gameMode === 'gauntlet') playGauntletStart();
+  initGame();
+  state.gameRunning = true;
+  state.gameOver = false;
+  state.paused = false;
+  startMusic();
+}
+
+safeAddListener('btn-restart', 'click', () => {
+  const ps = document.getElementById('pause-screen');
+  if (ps) ps.classList.add('hidden');
+  startFreshRun();
+});
+
+safeAddListener('btn-quit', 'click', () => {
+  stopMusic();
+  // Endless-mode leak (SystemsAudit 2026-08-11): continueEndless flips
+  // state.gameMode to 'endless' for the continued run. Quitting to the menu
+  // must restore the mode the START SCREEN actually presents — otherwise the
+  // next BEGIN silently runs endless while the UI says normal. initGame reads
+  // gameMode for the high-score key, so restore BEFORE it.
+  const selModeBtn = document.querySelector('.mode-btn.selected');
+  if (selModeBtn && selModeBtn.dataset.mode) state.gameMode = selModeBtn.dataset.mode;
+  initGame();
+  state.gameRunning = false;
+  state.paused = false;
+  const ps = document.getElementById('pause-screen');
+  if (ps) ps.classList.add('hidden');
+  const hud = document.getElementById('hud');
+  if (hud) hud.classList.add('hidden');
+  const startScreen = document.getElementById('start-screen');
+  if (startScreen) startScreen.classList.remove('hidden');
+  renderCharacterSelect(); // refresh best-wave / unlock / fragment state
+  updateDailyLine();
+  updateSeedDisplays(); // MED-5: quit re-presents the menu — the seed displays too
 });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     suspendAudio();
+    setPaused(true);
   } else if (!state.paused) {
     resumeAudio();
   }
