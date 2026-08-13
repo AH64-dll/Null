@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NULL - The Number Zero</title>
+<!-- Favicon (2026-08-11): inline monochrome ledger '0' — no asset file, no
+     ico pipeline; matches the paper/ink identity instead of the browser's
+     generic tab dot. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111'/%3E%3Ctext x='16' y='25' font-family='Times New Roman,serif' font-size='26' fill='%23f8f7f3' text-anchor='middle'%3E0%3C/text%3E%3C/svg%3E">
+<!-- Noscript fallback (2026-08-11): without JS the page is a blank canvas —
+     state it plainly instead. -->
+<noscript>
+  <div style="position:fixed;inset:0;background:#f8f7f3;color:#111;font-family:'Times New Roman',serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:24px;">
+    <h1 style="font-size:42px;letter-spacing:12px;margin:0;">NULL</h1>
+    <p style="font-style:italic;color:#555;">The Number Zero</p>
+    <p style="max-width:440px;font-size:13px;color:#444;">This game requires JavaScript. Please enable it to begin the count.</p>
+  </div>
+</noscript>
+<link rel="stylesheet" href="css/style.css">
+<style>
+  /* W6 X2 high-contrast (Task D): ui.js updateHUD toggles the `high-contrast`
+     class on #hud while state.highContrast === true — thicker HUD text and
+     borders. Canvas-side brightness lives in the draw files (boss.js,
+     hazards.js, effects.js, main.js), which read state.highContrast directly. */
+  #hud.high-contrast .hud-panel { border-width: 2px; border-color: #000000; }
+  #hud.high-contrast #player-hp { font-weight: 700; }
+  #hud.high-contrast #hud-stats { font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="game-wrapper">
+  <canvas id="gameCanvas"></canvas>
+  <div id="ui-overlay">
+    <!-- Stark Ledger Document HUD -->
+    <div id="hud" class="hidden">
+      <!-- Top Left: Subject Case & Ledger Bars -->
+      <div id="hud-top-left" class="hud-panel">
+        <div id="hp-bar-wrapper">
+          <div id="hp-bar-container">
+            <div id="hp-bar"></div>
+            <div id="shield-bar"></div>
+          </div>
+          <span id="player-hp">HP: 85 / 85</span>
+        </div>
+        <div id="value-bar-wrapper">
+          <div id="value-bar-container">
+            <div id="value-bar"></div>
+          </div>
+          <span id="player-value">Value: 0</span>
+        </div>
+        <!-- OPERATORS stance indicator (2026-08-06): owned operator symbols
+             with the active bracketed, e.g. [+] − ×. Stark
+             Ledger style — serif, ink color, 12px. Refreshed by ui.js. -->
+        <span id="stance-indicator" style="font-family:'Times New Roman',serif;font-size:12px;color:#111111;letter-spacing:2px;margin-top:2px;display:block;">+</span>
+      </div>
+      <!-- Top Right: in-run ledger strip (wave / score / absorbed) -->
+      <div id="hud-stats" class="hud-panel" style="grid-column: 3; grid-row: 1; justify-self: end; align-self: start; text-align: right; font-size: 11px; font-style: italic; letter-spacing: 1px; line-height: 1.6; min-width: 120px;">
+        <div><span id="hud-wave">WAVE 0</span></div>
+        <div>SCORE <span id="hud-score">0</span></div>
+        <div>ABSORBED <span id="hud-kills">0</span></div>
+        <div>ENEMIES <span id="hud-enemies-left">0</span></div>
+      </div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="game-over" class="hidden">
+      <h1>CASE FILE CLOSED</h1>
+      <p class="epilogue-line" id="epilogue-text"></p>
+      <div id="epilogue-stats">
+        <p>Wave Reached: <span id="final-wave">0</span></p>
+        <p>Final Score: <span id="final-score">0</span></p>
+        <p>Final Value: <span id="final-value">0</span></p>
+        <p>Numbers Absorbed: <span id="final-kills">0</span></p>
+      </div>
+      <p class="high-score-text">Digits Earned: <span id="epilogue-digits">+0 DIGITS</span></p>
+      <p class="epilogue-line hidden" id="epilogue-epitaph"></p>
+      <p class="high-score-text">High Score: <span id="high-score">0</span></p>
+      <button id="restart-btn">BEGIN AGAIN</button>
+      <button id="continue-btn" class="hidden">CONTINUE ENDLESS</button>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="start-screen">
+      <div class="title-group">
+        <h1>N U L L</h1>
+        <p class="subtitle">The Number Zero</p>
+        <p class="tagline">Absorb. Grow. Dominate.</p>
+      </div>
+      <div class="start-main-row">
+        <!-- Left: Controls Column -->
+        <div class="controls-column">
+          <h3>CONTROLS</h3>
+          <div class="controls-info">
+            <p><strong id="ctrl-move">W A S D</strong> — Move</p>
+            <p><strong id="ctrl-gun">LMB</strong> — Pistol (hold to charge, release to fire)</p>
+            <p><strong id="ctrl-sword">RMB / MMB</strong> — Sword (Melee)</p>
+            <p><strong id="ctrl-dash">SHIFT</strong> — Dash (Perfect Dodge)</p>
+            <p><strong id="ctrl-blink">SPACE</strong> — Blink (Teleport)</p>
+            <p><strong id="ctrl-swap">TAB</strong> — Swap Stance (Operators)</p>
+            <p><strong id="ctrl-swapback">E</strong> — Swap Stance Back</p>
+            <p><strong id="ctrl-special">Q</strong> — Factorial Burst</p>
+            <p><strong id="ctrl-divide">F</strong> — Divide Shot</p>
+            <p><strong id="ctrl-reel">R</strong> — Root Reel</p>
+          </div>
+        </div>
+
+        <!-- Right: Settings & Actions Column -->
+        <div class="settings-actions-column">
+          <div class="settings-group">
+            <div id="mode-select">
+              <button class="mode-btn selected" data-mode="normal">NORMAL</button>
+              <button class="mode-btn" data-mode="endless">ENDLESS</button>
+              <button class="mode-btn" data-mode="daily">DAILY</button>
+              <button class="mode-btn" data-mode="gauntlet">GAUNTLET</button>
+              <button class="mode-btn" data-mode="weekly">WEEKLY</button>
+            </div>
+            <div id="daily-seed-display" class="hidden"></div>
+            <div id="weekly-seed-display" class="hidden"></div>
+            <div id="daily-theorem-line" class="hidden"></div>
+            
+            <div class="dropdown-row">
+              <label>
+                Text Size:
+                <select id="text-scale">
+                  <option value="1">Normal</option>
+                  <option value="1.25">Large</option>
+                  <option value="1.5">Extra Large</option>
+                </select>
+              </label>
+              <label>
+                Contrast:
+                <select id="colorblind-mode">
+                  <option value="none">Off</option>
+                  <option value="protanopia">Protanopia</option>
+                  <option value="deuteranopia">Deuteranopia</option>
+                  <option value="tritanopia">Tritanopia</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="dropdown-row">
+              <label>
+                Volume:
+                <input type="range" id="volume-slider" min="0" max="100" value="100" style="width:110px; vertical-align:middle;">
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <label style="cursor:pointer;">
+                <input type="checkbox" id="accessibility-toggle"> Reduce motion
+              </label>
+              <label style="cursor:pointer;">
+                <input type="checkbox" id="high-contrast-toggle"> High contrast
+              </label>
+              <button id="show-key-bindings">Remap Keys</button>
+            </div>
+
+            <div id="key-bindings-panel" style="display:none;">
+              <h3 style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #333; padding-bottom:8px; margin:0 0 10px 0; font-size: 14px; font-family:'Times New Roman',serif; letter-spacing:1px;">
+                <span>KEY BINDINGS</span>
+                <div>
+                  <button id="reset-keys-btn" style="font-family:'Times New Roman',serif; font-size:10px; padding:3px 6px; cursor:pointer; background:transparent; border:1px solid #666;">Reset</button>
+                  <button id="close-keys-btn" style="font-family:'Times New Roman',serif; font-size:10px; padding:3px 6px; cursor:pointer; background:transparent; border:1px solid #666; margin-left:4px;">Close</button>
+                </div>
+              </h3>
+              <div id="key-bindings-list"></div>
+            </div>
+          </div>
+
+          <div class="action-buttons">
+            <div class="sub-actions">
+              <button id="choose-char-btn" class="codex-btn">CHOOSE DIGIT</button>
+              <button id="codex-btn" class="codex-btn">CODEX</button>
+              <button id="achievements-btn" class="codex-btn">ACHIEVEMENTS</button>
+              <button id="leaderboard-btn" class="codex-btn">LEADERBOARD</button>
+              <button id="exchange-btn" class="codex-btn">THE EXCHANGE</button>
+            </div>
+            <button id="start-btn">BEGIN</button>
+          </div>
+        </div>
+      </div>
+      <!-- OPERATORS explainer (2026-08-07): the six stances from
+           data/operators.js — symbol — name: desc, ledger strip under the
+           controls/settings row. -->
+      <div class="operators-strip" id="operators-strip">
+        <h3>OPERATORS</h3>
+        <div class="operators-grid">
+          <p><span class="op-symbol">+</span> — <strong>Adder</strong>: Precise beam, wide slash, knockback</p>
+          <p><span class="op-symbol">×</span> — <strong>Multiplier</strong>: Volley of homing missiles</p>
+          <p><span class="op-symbol">−</span> — <strong>Subtractor</strong>: Lifedrain scatter shot</p>
+          <p><span class="op-symbol">√</span> — <strong>Radix</strong>: Gravity well at the aim point</p>
+          <p><span class="op-symbol">÷</span> — <strong>Divider</strong>: Explosive missile that splits</p>
+          <p><span class="op-symbol">=</span> — <strong>Equalizer</strong>: Parry window on sword, fast heavy homing bolt</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="achievements-viewer" class="hidden">
+      <h1>ACHIEVEMENTS</h1>
+      <div class="achievement-count"></div>
+      <div id="achievement-list"></div>
+      <button id="achievements-close-btn" class="codex-btn">CLOSE</button>
+    </div>
+
+    <div id="exchange-viewer" class="hidden" style="position:absolute;top:0;left:0;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;background:rgba(255,255,255,0.96);pointer-events:all;padding:40px;overflow-y:auto;z-index:20;font-family:'Times New Roman',serif;">
+      <h1 style="font-size:36px;color:#111;letter-spacing:12px;margin-bottom:10px;">THE EXCHANGE</h1>
+      <div id="exchange-digits" style="font-size:16px;color:#333;letter-spacing:3px;margin-bottom:18px;font-style:italic;"></div>
+      <div id="exchange-list" style="width:100%;max-width:540px;display:flex;flex-direction:column;gap:10px;margin-bottom:20px;"></div>
+      <button id="exchange-close-btn" class="codex-btn">CLOSE</button>
+    </div>
+
+    <div id="leaderboard-viewer" class="hidden" style="position:absolute;top:0;left:0;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;background:rgba(255,255,255,0.96);pointer-events:all;padding:40px;overflow-y:auto;z-index:20;font-family:'Times New Roman',serif;">
+      <h1 style="font-size:36px;color:#111;letter-spacing:12px;margin-bottom:6px;">FILING CABINET</h1>
+      <p class="char-select-subtitle">Local records — the top ten runs</p>
+      <div id="leaderboard-table" style="width:100%;max-width:780px;margin-bottom:20px;"></div>
+      <button id="leaderboard-close-btn" class="codex-btn">CLOSE</button>
+    </div>
+
+    <!-- (GoCharSel 2026-08-11) char-select rework: inline panel styles
+         moved to css/style.css scoped rules (ledger look + fit). -->
+    <div id="character-select" class="hidden">
+      <h1>SELECT DIGIT</h1>
+      <p class="char-select-subtitle">Choose your starting numeral</p>
+      <div id="character-cards"></div>
+      <div class="char-best-wave">Best Wave: <span id="best-wave-display">0</span></div>
+      <div id="theorem-panel">
+        <h3>THEOREMS</h3>
+        <div id="theorem-slot-display" class="char-best-wave"></div>
+        <div id="theorem-cards"></div>
+      </div>
+      <button id="char-back-btn" class="codex-btn">BACK</button>
+    </div>
+
+    <div id="codex-viewer" class="hidden">
+      <h1>CODEX</h1>
+      <div id="codex-entries"></div>
+      <h2 class="codex-section-title" style="font-size:20px;color:#111;letter-spacing:8px;margin:28px 0 8px 0;font-family:'Times New Roman',serif;">WARDEN'S INDEX</h2>
+      <div id="bestiary-entries"></div>
+      <button id="codex-close-btn">CLOSE</button>
+    </div>
+
+    <div id="boss-nameplate" class="hidden">
+      <div id="boss-nameplate-symbol"></div>
+      <div>
+        <div id="boss-nameplate-name"></div>
+        <div id="boss-hp-container"><div id="boss-hp-bar"></div></div>
+      </div>
+    </div>
+
+    <div id="pause-screen" class="hidden">
+      <h1>PAUSED</h1>
+      <p>the count holds its breath</p>
+      <button id="resume-btn">RESUME</button>
+      <button id="btn-restart">RESTART RUN</button>
+      <button id="btn-quit">QUIT TO MENU</button>
+    </div>
+  </div>
+</div>
+<svg style="position:absolute;width:0;height:0;overflow:hidden;">
+  <filter id="cb-protanopia">
+    <feColorMatrix type="matrix" values="0.567,0.433,0,0,0 0.558,0.442,0,0,0 0,0.242,0.758,0,0 0,0,0,1,0"/>
+  </filter>
+  <filter id="cb-deuteranopia">
+    <feColorMatrix type="matrix" values="0.625,0.375,0,0,0 0.7,0.3,0,0,0 0,0.3,0.7,0,0 0,0,0,1,0"/>
+  </filter>
+  <filter id="cb-tritanopia">
+    <feColorMatrix type="matrix" values="0.95,0.05,0,0,0 0,0.433,0.567,0,0 0,0.475,0.525,0,0 0,0,0,1,0"/>
+  </filter>
+</svg>
+<script src="js/game.js"></script>
+</body>
+</html>
