@@ -92,10 +92,9 @@ const Camera = {
       state.flashAlpha = 0;
       state.zoomHold = 0;
       // hitstop: main.js only decrements it when the freeze applies (which
-      // accessibilityMode disables), so a set value would linger forever and
-      // permanently block the natural HP regen (katana-player.js reads
-      // state.hitstop <= 0). Zero it here — the game update that follows may
-      // re-set it, but apply()/reset() below re-zero what reaches the draw.
+      // accessibilityMode disables), so a set value would linger forever.
+      // Zero it here — the game update that follows may re-set it, but
+      // apply()/reset() below re-zero what reaches the draw.
       state.hitstop = 0;
       kickX = 0;
       kickY = 0;
@@ -545,8 +544,7 @@ const state = {
   // permanentShrink: UNDEFINED BLEED (wave ≥ 80) — true once the arena-shrink
   // cycle runs permanently instead of in bands. SET to true by main.js
   // (Task E) at wave ≥ 80 (once); RESET to false in initGame (Task E). READ
-  // by js/hazards.js (Task C: keeps the shrink cycling) and by the HP regen
-  // gate in katana-player.js (Task D: regen disabled while true).
+  // by js/hazards.js (Task C: keeps the shrink cycling).
   permanentShrink: false,
   // doubleBossPending: W5 DOUBLE BOSS — endless waves 30/40/50/60/70… spawn
   // a second boss after the first dies. SET by endWave (wave.js, Task B) the
@@ -8015,13 +8013,6 @@ class KatanaPlayer {
   static HURT_HITSTOP = 0.04;    // player hurt feedback
   static HURT_SHAKE = 2.5;
   static HURT_FLASH = 0.25;      // red vignette duration
-  static REGEN = 0.02;           // HP per (dt*60) tick ≈ 1.2 HP/s @ 60Hz
-  static REGEN_SLOPE = 0.006;    // +0.6% of maxHp per second (balance study
-                                 // 2026-08-11): flat regen ≈ 0.2–0.5%/s of a
-                                 // late-game pool — irrelevant against 50–60%
-                                 // hits. Scaled term keeps early game ≈ HEAD
-                                 // (+0.5 HP/s @ 85) and makes later pools
-                                 // (300+) self-sustaining between waves.
   // ── Wave-7 characters (Task A: √2 Radical + π Pi) ──
   // √2 Radical (rootRamp): consecutive hits on the SAME enemy ramp the
   // damage ×ROOT_RAMP per hit, capped at ROOT_MAX_STACKS; hitting any other
@@ -8556,12 +8547,13 @@ class KatanaPlayer {
       }
     }
 
-    // Natural HP regen — dt-normalized; frozen during hitstop / counter
-    // slow-mo and while UNDEFINED BLEED is active (state.permanentShrink —
-    // set by main.js Task E at wave ≥ 80, reset in initGame).
-    if (this.hp < this.maxHp && state.hitstop <= 0 && state.perfectDodgeTimeDilation <= 0 && !state.permanentShrink) {
-      this.hp = Math.min(this.maxHp, this.hp + (KatanaPlayer.REGEN + this.maxHp * KatanaPlayer.REGEN_SLOPE) * dt * 60);
-    }
+    // NO natural HP regen (2026-08-14): health comes ONLY from leveling up
+    // (ROUND UP milestone +20), killing enemies (lifesteal / kill reward),
+    // and ground pickups (HP pickup, medkit, C+). Auto-healing was removed
+    // after a bug report: the old (REGEN + maxHp × REGEN_SLOPE) × dt × 60
+    // formula healed ~37% of max HP per second (the ×60 normalization scaled
+    // the slope term 60× beyond its intended 0.6%/s), refilling the bar in
+    // ~2.7s after any hit.
 
     // Aim toward mouse when not dashing; locked during a swing windup so the
     // arc direction is a commitment (the burst windup locks its cast aim too).
@@ -11633,7 +11625,7 @@ function initGame() {
   state.gauntletIndex = 0;
   // W5 (Task E): UNDEFINED BLEED is a per-run flag — reset every run so no
   // arena-shrink permanence leaks from a previous run (set at wave ≥ 80 in
-  // update; consumed by hazards.js Task C + the regen gate Task D).
+  // update; consumed by hazards.js Task C).
   state.permanentShrink = false;
   // W5 (Task B): DOUBLE BOSS pending flag — reset every run so a second-boss
   // spawn armed by a previous run's endWave can't leak into a new run.
@@ -11826,7 +11818,7 @@ function update(dt, playerDt = dt) {
 
   // W5 (Task E): UNDEFINED BLEED setter — at wave ≥ 80 the arena-shrink cycle
   // runs permanently (state.permanentShrink, declared by Task D; consumed by
-  // hazards.js Task C + the katana-player regen gate Task D). Idempotent:
+  // hazards.js Task C). Idempotent:
   // once set it stays set for the rest of the run (initGame resets it).
   if (state.wave >= 80) state.permanentShrink = true;
 
